@@ -15,6 +15,7 @@
 - `npm start`：サーバー起動（http://localhost:3000）
 - `npm run dev`：ファイル変更で自動再起動
 - `npm test`：全テスト
+- `npm run sim -- --seed 123`：CPU4人の東風戦をコンソールで1回回す
 
 ## 守ること
 
@@ -34,7 +35,7 @@
 
 ## 進捗
 
-- [ ] M1 素の麻雀エンジン（`docs/prompts/M1.md`）
+- [x] M1 素の麻雀エンジン（`docs/prompts/M1.md`）
 - [ ] M2 オンラインの土台
 - [ ] M3 能力フレームワーク
 - [ ] M4 キャラと能力の量産
