@@ -1,0 +1,17 @@
+{
+  "name": "aso-mahjong",
+  "version": "0.1.0",
+  "description": "能力麻雀（仮）：キャラ固有能力つきのオンライン4人リーチ麻雀",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
