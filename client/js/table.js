@@ -12,6 +12,17 @@ let prompt = null;       // { promptId, actions, limitMs }
 let selected = null;     // 1回目のタップで選んだ牌
 let mode = null;         // null / 'riichi' / { pick: { tileIds, resolve, reject, text } }
 let resultClosedFor = null;
+let characters = [];     // サーバーから届いたキャラ一覧（能力の説明つき）
+let panel = null;        // 開いている能力説明パネル { seat, highlight }
+
+export function setCharacters(list) {
+  characters = list || [];
+}
+
+const abilityById = (id) => {
+  for (const c of characters) for (const a of c.abilities) if (a.id === id) return a;
+  return null;
+};
 
 const rel = (seat) => (seat - view.seat + 4) % 4;
 const nameOf = (seat) => view.names?.[seat] || `席${seat}`;
@@ -35,6 +46,8 @@ export function update({ view: v, events, prompt: p }) {
 export function clearTable() {
   view = null;
   prompt = null;
+  panel = null;
+  $('ability-panel').classList.add('hidden');
   $('overlay').classList.add('hidden');
   closePicker();
 }
@@ -72,7 +85,8 @@ function showEvent(e) {
     case 'ability': {
       callout(rel(e.seat), e.name, 'ability');
       const target = e.target !== undefined && e.target !== null ? ` → ${nameOf(e.target)}` : '';
-      toast(`${nameOf(e.seat)} が「${e.name}」を使った${target}${e.detail ? `（${e.detail}）` : ''}`);
+      // 何が起きたか分かるように、能力の説明も一緒に出す
+      toast(`${nameOf(e.seat)} が「${e.name}」を使った${target}`, { sub: abilityById(e.id)?.desc, ms: 6500 });
       break;
     }
     case 'countered':
@@ -92,17 +106,15 @@ function showEvent(e) {
 
 function plate(p) {
   const el = document.createElement('div');
-  el.className = 'plate' + (view.turn === p.seat && (view.phase === 'TURN') ? ' turn' : '');
+  el.className = 'plate' + (view.turn === p.seat && view.phase === 'TURN' ? ' turn' : '');
+  el.dataset.rel = rel(p.seat);
   const nm = document.createElement('div');
   nm.className = 'nm';
   const wind = document.createElement('span');
   wind.className = 'wind';
   wind.textContent = WIND[p.wind];
   nm.append(wind, document.createTextNode(nameOf(p.seat)));
-  const sc = document.createElement('div');
-  sc.className = 'sc';
-  sc.textContent = p.score.toLocaleString();
-  el.append(nm, sc);
+  el.append(nm);
   const badges = document.createElement('div');
   const add = (text, cls = '') => {
     const b = document.createElement('span');
@@ -113,8 +125,10 @@ function plate(p) {
   if (p.character) add(p.character.name, p.ultimateUsed ? 'off' : 'st');
   if (p.ki !== undefined) add(`気${p.ki}`, 'ki');
   if (p.riichi) add('リーチ');
-  for (const s of p.statuses || []) add(s, 'st');
+  for (const st of p.statuses || []) add(st, 'st');
   if (badges.children.length) el.append(badges);
+  // 名札をタップすると、その人の能力の説明が小さく出る
+  el.onclick = () => togglePanel(p.seat);
   return el;
 }
 
@@ -133,31 +147,55 @@ function meldsEl(melds) {
   return box;
 }
 
-function renderOpponents() {
-  for (const p of view.players) {
-    const r = rel(p.seat);
-    if (r === 0) continue;
-    const box = $(`opp-${r}`);
-    box.innerHTML = '';
-    const backs = document.createElement('div');
-    backs.className = 'backs';
-    const n = p.handCount + (p.hasDrawn ? 1 : 0);
-    for (let i = 0; i < n; i++) backs.append(tileEl(null, { tiny: true, back: true }));
-    box.append(plate(p), backs, meldsEl(p.melds));
+// 卓：4人ぶんの層を作り、層ごと回してその人の向きにする
+function ensureLayers() {
+  const board = $('board');
+  if (board.querySelector('.layer')) return;
+  for (let r = 0; r < 4; r++) {
+    const layer = document.createElement('div');
+    layer.className = 'layer';
+    layer.dataset.rel = r;
+    layer.innerHTML = '<div class="lriver"></div><div class="lhand"><div class="backs"></div><div class="mslot"></div></div>';
+    board.append(layer);
   }
 }
 
-function renderRivers() {
+function renderBoard() {
+  ensureLayers();
+  const board = $('board');
+  board.querySelectorAll('.plate').forEach((el) => el.remove());
   for (const p of view.players) {
-    const box = $(`river-${rel(p.seat)}`);
-    box.innerHTML = '';
-    p.river.forEach((r, i) => {
-      const el = tileEl(r.tile, { small: true });
-      if (r.riichi) el.classList.add('riichi');
-      if (r.tsumogiri) el.classList.add('dim');
+    const r = rel(p.seat);
+    const layer = board.querySelector(`.layer[data-rel="${r}"]`);
+
+    // 河（6枚ごとに折り返し。リーチ宣言牌は横向き）
+    const river = layer.querySelector('.lriver');
+    river.innerHTML = '';
+    let row = null;
+    p.river.forEach((entry, i) => {
+      if (i % 6 === 0 && i < 18) {
+        row = document.createElement('div');
+        row.className = 'rrow';
+        river.append(row);
+      }
+      const el = tileEl(entry.tile, { small: true });
+      if (entry.riichi) el.classList.add('riichi');
+      if (entry.tsumogiri) el.classList.add('dim');
       if (view.pending && view.pending.discarder === p.seat && i === p.river.length - 1) el.classList.add('last');
-      box.append(el);
+      row.append(el);
     });
+
+    // 手牌（他家は伏せ牌）と副露。自分の手牌は卓の下に大きく出すので、ここには出さない。
+    const backs = layer.querySelector('.backs');
+    const mslot = layer.querySelector('.mslot');
+    backs.innerHTML = '';
+    mslot.innerHTML = '';
+    if (r !== 0) {
+      const n = p.handCount + (p.hasDrawn ? 1 : 0);
+      for (let i = 0; i < n; i++) backs.append(tileEl(null, { tiny: true, back: true }));
+      mslot.append(meldsEl(p.melds));
+      board.append(plate(p));
+    }
   }
 }
 
@@ -166,22 +204,86 @@ function renderInfo() {
   box.innerHTML = '';
   const rd = document.createElement('div');
   rd.className = 'rd';
-  rd.textContent = `${WIND[view.round.wind - 27]}${view.round.number}局`;
-  const sub = document.createElement('div');
-  sub.textContent = `${view.round.honba}本場 供託${view.round.kyotaku} 残り${view.wallLeft}`;
+  rd.textContent = `${WIND[view.round.wind - 27]}${view.round.number}局 ${view.round.honba}本場`;
   const dora = document.createElement('div');
   dora.className = 'dora';
   for (const t of view.doraIndicators) dora.append(tileEl(t, { small: true }));
-  box.append(rd, sub, dora);
+  const sub = document.createElement('div');
+  sub.textContent = `残り${view.wallLeft}　供託${view.round.kyotaku}`;
+  box.append(rd, dora, sub);
+  // 四辺に、それぞれの人の風と点数
+  for (const p of view.players) {
+    const side = document.createElement('div');
+    side.className = 'side' + (view.turn === p.seat && view.phase === 'TURN' ? ' turn' : '');
+    side.dataset.rel = rel(p.seat);
+    const inner = document.createElement('span');
+    const b = document.createElement('b');
+    b.textContent = WIND[p.wind];
+    inner.append(b, document.createTextNode(p.score.toLocaleString()));
+    side.append(inner);
+    box.append(side);
+  }
+
+  // 場にかかっている効果
+  const fx = $('fx');
+  fx.innerHTML = '';
   for (const ef of view.effects || []) {
-    const e = document.createElement('div');
+    const e = document.createElement('span');
     e.className = 'badge st';
     if (ef.type === 'mult') e.textContent = `点数${ef.value}倍`;
     else if (ef.type === 'banned') e.textContent = `禁牌：${kindLabel(indexKind(ef.kind))}`;
     else if (ef.type === 'allin') e.textContent = `オールイン：${nameOf(ef.seat)}`;
     else if (ef.type === 'extraTurn') e.textContent = `時止め：${nameOf(ef.seat)}`;
-    box.append(e);
+    fx.append(e);
   }
+}
+
+// ---------- 能力の説明パネル（画面の一部にだけ出す） ----------
+
+function togglePanel(seat, highlight = null) {
+  if (panel && panel.seat === seat && !highlight) panel = null;
+  else panel = { seat, highlight };
+  renderPanel();
+}
+
+function renderPanel() {
+  const box = $('ability-panel');
+  if (!panel || !view) {
+    box.classList.add('hidden');
+    return;
+  }
+  const p = view.players[panel.seat];
+  const c = characters.find((x) => x.id === p.character?.id);
+  if (!c) {
+    panel = null;
+    box.classList.add('hidden');
+    return;
+  }
+  box.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'head';
+  const title = document.createElement('b');
+  title.textContent = `${nameOf(p.seat)}：${c.name}（${c.type}）`;
+  head.append(title, button('閉じる', () => { panel = null; renderPanel(); }, 'sub'));
+  box.append(head);
+  for (const a of c.abilities) {
+    const row = document.createElement('div');
+    row.className = 'ab';
+    if (a.kind === 'ultimate' && p.ultimateUsed) row.classList.add('used');
+    if (panel.highlight === a.id) row.classList.add('hl');
+    const k = document.createElement('span');
+    k.className = 'k';
+    k.textContent = `${a.kindLabel}${a.cost ? `・気${a.cost}` : ''}　${a.name}${a.kind === 'ultimate' && p.ultimateUsed ? '（使用済み）' : ''}`;
+    const d = document.createElement('div');
+    d.textContent = a.desc;
+    row.append(k, d);
+    box.append(row);
+  }
+  const common = document.createElement('div');
+  common.className = 'ab';
+  common.innerHTML = '<span class="k">共通・気4　打ち消し</span><div>誰かの能力宣言を無効にする</div>';
+  box.append(common);
+  box.classList.remove('hidden');
 }
 
 function actionsOf(type) {
@@ -274,13 +376,15 @@ function renderActions() {
   box.innerHTML = '';
   const ab = $('abilities');
   ab.innerHTML = '';
-  // 自分の能力の一覧（パッシブは常に表示）
+  // 自分の能力：？で説明パネル、パッシブ名は常に表示
+  if ((view.myAbilities || []).length) ab.append(button('？', () => togglePanel(view.seat), 'help'));
   for (const a of view.myAbilities || []) {
     if (a.kind !== 'passive') continue;
     const s = document.createElement('span');
     s.className = 'passive';
     s.textContent = `◆${a.name}`;
     s.title = a.desc;
+    s.onclick = () => togglePanel(view.seat, a.id);
     ab.append(s);
   }
   if (!prompt) return;
@@ -314,6 +418,14 @@ function renderActions() {
     t.className = 'muted';
     t.textContent = prompt.text;
     box.prepend(t);
+  }
+  // 打ち消すかどうか決められるように、相手の能力の説明を出す
+  const about = prompt.abilityId && abilityById(prompt.abilityId);
+  if (about) {
+    const d = document.createElement('div');
+    d.className = 'desc';
+    d.textContent = `「${about.name}」：${about.desc}`;
+    box.append(d);
   }
 
   // 能力ボタン
@@ -564,9 +676,9 @@ function renderResult() {
 
 function render() {
   if (!view) return;
-  renderOpponents();
-  renderRivers();
+  renderBoard();
   renderInfo();
+  renderPanel();
   renderMe();
   renderActions();
   renderResult();

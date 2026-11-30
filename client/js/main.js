@@ -1,7 +1,7 @@
 // 画面の切り替えと、サーバーからのイベントの受け口
 import { socket } from './socket.js';
 import { initLobby, renderLobby } from './lobby.js';
-import { update, clearTable } from './table.js';
+import { update, clearTable, setCharacters } from './table.js';
 import { toast } from './effects.js';
 
 const screens = ['home', 'lobby', 'table'];
@@ -23,6 +23,7 @@ socket.on('room:state', (r) => {
     return;
   }
   renderLobby(room);
+  setCharacters(room.characters);
   if (room.status === 'playing') {
     stayOnTable = false;
     show('table');

@@ -198,7 +198,11 @@ export class Room {
     if (!pending) return {};
     switch (pending.kind) {
       case 'counter':
-        return { text: `${this.bySeat(pending.ability.seat).name} の「${pending.ability.name}」を打ち消す？`, passLabel: '見送る' };
+        return {
+          text: `${this.bySeat(pending.ability.seat).name} の「${pending.ability.name}」を打ち消す？`,
+          passLabel: '見送る',
+          abilityId: pending.ability.params.id,
+        };
       case 'reaction': return { text: 'ロンされた！ 能力を使う？', passLabel: '使わない' };
       case 'start': return { text: '局開始時の能力を使う？', passLabel: '使わない' };
       case 'arrange': return { text: '山の上の牌を並べ替える' };

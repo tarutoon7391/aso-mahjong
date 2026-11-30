@@ -5,11 +5,16 @@ const toasts = document.getElementById('toasts');
 const callouts = document.getElementById('callouts');
 
 // 画面上部のお知らせ。tiles を渡すと牌も並べる。
-export function toast(text, { tiles = null, priv = false, ms = 4500 } = {}) {
+export function toast(text, { tiles = null, priv = false, ms = 4500, sub = null } = {}) {
   const el = document.createElement('div');
   el.className = 'toast' + (priv ? ' private' : '');
   el.style.animationDuration = `${ms}ms`;
   el.textContent = text;
+  if (sub) {
+    const small = document.createElement('small');
+    small.textContent = sub;
+    el.append(small);
+  }
   if (tiles && tiles.length) {
     const row = document.createElement('div');
     row.className = 'tiles';
@@ -22,7 +27,7 @@ export function toast(text, { tiles = null, priv = false, ms = 4500 } = {}) {
 }
 
 // 席の位置（0:自分 1:右 2:上 3:左）に大きく文字を出す
-const POS = [[50, 70], [80, 42], [50, 16], [20, 42]];
+const POS = [[50, 62], [80, 40], [50, 16], [20, 40]];
 export function callout(rel, text, cls = '') {
   const el = document.createElement('div');
   el.className = `callout ${cls}`;
