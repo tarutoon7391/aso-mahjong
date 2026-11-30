@@ -14,6 +14,8 @@ let mode = null;         // null / 'riichi' / { pick: { tileIds, resolve, reject
 let resultClosedFor = null;
 let characters = [];     // サーバーから届いたキャラ一覧（能力の説明つき）
 let panel = null;        // 開いている能力説明パネル { seat, highlight }
+let deadline = 0;        // 持ち時間の締め切り（performance.now 基準）
+const auto = { nocall: false, tsumogiri: false }; // 自動操作の切り替え
 
 export function setCharacters(list) {
   characters = list || [];
@@ -38,6 +40,7 @@ export function update({ view: v, events, prompt: p }) {
     selected = null;
     mode = null;
     startTimer(prompt);
+    autoPlay();
   }
   render();
   for (const e of events || []) showEvent(e);
@@ -65,15 +68,51 @@ function send(action) {
 }
 
 function startTimer(p) {
-  const bar = $('timer');
-  const fill = $('timer-fill');
-  fill.getAnimations().forEach((a) => a.cancel());
-  if (!p) {
-    bar.classList.remove('run');
-    return;
+  deadline = p ? performance.now() + (p.remainingMs ?? p.limitMs) : 0;
+}
+
+// 残り秒数を0.25秒ごとに書き換える
+setInterval(() => {
+  const el = document.querySelector('#actions .count');
+  if (!el) return;
+  const sec = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+  el.textContent = sec;
+  el.classList.toggle('hurry', sec <= 5);
+}, 250);
+
+// 自動操作：鳴きなし（鳴きだけの受付は見送る）・ツモ切り
+function autoPlay() {
+  if (!prompt || !view) return;
+  const types = new Set(prompt.actions.map((a) => a.type));
+  const id = prompt.promptId;
+  let action = null;
+  if (auto.nocall && types.has('pass') && [...types].every((t) => ['pon', 'chi', 'daiminkan', 'pass'].includes(t))) {
+    action = { type: 'pass' };
+  } else if (auto.tsumogiri && !types.has('tsumo')) {
+    const drawn = view.players[view.seat].drawn;
+    const a = drawn && prompt.actions.find((x) => x.type === 'discard' && x.tileId === drawn.id);
+    if (a) action = a;
   }
-  bar.classList.add('run');
-  fill.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: p.remainingMs ?? p.limitMs, fill: 'forwards' });
+  if (!action) return;
+  setTimeout(() => {
+    if (prompt && prompt.promptId === id) send(action);
+  }, action.type === 'pass' ? 150 : 600);
+}
+
+export function initTable() {
+  const bind = (id, key) => {
+    const b = $(id);
+    b.onclick = () => {
+      auto[key] = !auto[key];
+      b.classList.toggle('on', auto[key]);
+      autoPlay();
+    };
+  };
+  bind('tg-nocall', 'nocall');
+  bind('tg-tsumogiri', 'tsumogiri');
+  $('btn-exit').onclick = () => {
+    if (window.confirm('対局を抜けますか？（残りはCPUが打ちます）')) socket.emit('room:leave');
+  };
 }
 
 // ---------- 演出 ----------
@@ -180,10 +219,17 @@ function renderBoard() {
       }
       const el = tileEl(entry.tile, { small: true });
       if (entry.riichi) el.classList.add('riichi');
-      if (entry.tsumogiri) el.classList.add('dim');
       if (view.pending && view.pending.discarder === p.seat && i === p.river.length - 1) el.classList.add('last');
       row.append(el);
     });
+
+    // リーチ棒
+    layer.querySelector('.rstick')?.remove();
+    if (p.riichi) {
+      const stick = document.createElement('div');
+      stick.className = 'rstick';
+      layer.append(stick);
+    }
 
     // 手牌（他家は伏せ牌）と副露。自分の手牌は卓の下に大きく出すので、ここには出さない。
     const backs = layer.querySelector('.backs');
@@ -204,14 +250,12 @@ function renderInfo() {
   box.innerHTML = '';
   const rd = document.createElement('div');
   rd.className = 'rd';
-  rd.textContent = `${WIND[view.round.wind - 27]}${view.round.number}局 ${view.round.honba}本場`;
-  const dora = document.createElement('div');
-  dora.className = 'dora';
-  for (const t of view.doraIndicators) dora.append(tileEl(t, { small: true }));
-  const sub = document.createElement('div');
-  sub.textContent = `残り${view.wallLeft}　供託${view.round.kyotaku}`;
-  box.append(rd, dora, sub);
-  // 四辺に、それぞれの人の風と点数
+  rd.textContent = `${WIND[view.round.wind - 27]}${view.round.number}局`;
+  const rest = document.createElement('div');
+  rest.className = 'rest';
+  rest.textContent = `余 ${view.wallLeft}`;
+  box.append(rd, rest);
+  // 四辺に、それぞれの人の風と点数。親の風は赤、手番の辺は光らせる。
   for (const p of view.players) {
     const side = document.createElement('div');
     side.className = 'side' + (view.turn === p.seat && view.phase === 'TURN' ? ' turn' : '');
@@ -219,10 +263,27 @@ function renderInfo() {
     const inner = document.createElement('span');
     const b = document.createElement('b');
     b.textContent = WIND[p.wind];
+    if (p.wind === 0) b.className = 'dealer';
     inner.append(b, document.createTextNode(p.score.toLocaleString()));
     side.append(inner);
     box.append(side);
   }
+
+  // 左上：ドラ表示牌（5枚ぶんの枠。めくれていない分は伏せ）と本場・供託
+  const dp = $('dora-panel');
+  dp.innerHTML = '';
+  const dora = document.createElement('div');
+  dora.className = 'dora';
+  for (let i = 0; i < 5; i++) {
+    const t = view.doraIndicators[i];
+    dora.append(t ? tileEl(t, { small: true }) : tileEl(null, { tiny: true, back: true }));
+  }
+  const cnt = document.createElement('div');
+  cnt.className = 'cnt';
+  cnt.innerHTML = '<span></span><span></span>';
+  cnt.children[0].textContent = `本場 ×${view.round.honba}`;
+  cnt.children[1].textContent = `供託 ×${view.round.kyotaku}`;
+  dp.append(dora, cnt);
 
   // 場にかかっている効果
   const fx = $('fx');
@@ -296,7 +357,7 @@ function renderMe() {
   bar.innerHTML = '';
   bar.append(plate(me));
   const note = document.createElement('div');
-  note.className = 'muted';
+  note.className = 'note';
   const parts = [];
   if (view.waits?.length) parts.push(`待ち: ${view.waits.map((k) => kindLabel(indexKind(k))).join(' ')}${view.furiten ? '（フリテン）' : ''}`);
   if (view.peek) parts.push('次のツモ:');
@@ -389,10 +450,14 @@ function renderActions() {
   }
   if (!prompt) return;
 
+  const count = document.createElement('span');
+  count.className = 'count';
+  count.textContent = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+
   if (mode && mode.pick) {
     const hint = document.createElement('span');
     hint.textContent = mode.pick.text;
-    box.append(hint, button('やめる', () => cancelPick(), 'sub'));
+    box.append(count, button('やめる', () => cancelPick(), 'sub'), hint);
     return;
   }
 
@@ -413,11 +478,11 @@ function renderActions() {
   for (const a of actionsOf('counter')) box.append(button(`打ち消し（気${a.cost}）`, () => send({ type: 'counter' })));
   for (const a of actionsOf('arrange')) box.append(button('並べ替える', () => runArrange(a)));
   if (actionsOf('pass').length) box.append(button(prompt.passLabel || 'パス', () => send({ type: 'pass' }), 'sub'));
+  box.prepend(count);
   if (prompt.text) {
     const t = document.createElement('span');
-    t.className = 'muted';
     t.textContent = prompt.text;
-    box.prepend(t);
+    box.append(t);
   }
   // 打ち消すかどうか決められるように、相手の能力の説明を出す
   const about = prompt.abilityId && abilityById(prompt.abilityId);
@@ -430,7 +495,7 @@ function renderActions() {
 
   // 能力ボタン
   for (const a of actionsOf('ability')) {
-    const label = `${a.name}${a.cost ? `（気${a.cost}）` : ''}`;
+    const label = `${a.name}${a.cost ? ` 気${a.cost}` : ''}`;
     const b = button(label, () => runAbility(a), a.react ? 'react' : (a.ult ? 'ult' : ''));
     b.title = a.desc || '';
     ab.append(b);

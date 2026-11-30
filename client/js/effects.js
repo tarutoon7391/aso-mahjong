@@ -27,7 +27,7 @@ export function toast(text, { tiles = null, priv = false, ms = 4500, sub = null 
 }
 
 // 席の位置（0:自分 1:右 2:上 3:左）に大きく文字を出す
-const POS = [[50, 62], [80, 40], [50, 16], [20, 40]];
+const POS = [[50, 78], [80, 50], [50, 22], [20, 50]];
 export function callout(rel, text, cls = '') {
   const el = document.createElement('div');
   el.className = `callout ${cls}`;

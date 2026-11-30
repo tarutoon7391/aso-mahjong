@@ -78,9 +78,7 @@ function manzu(n, red) {
 }
 
 function honor(n) {
-  if (n === 5) {
-    return `<rect x="9" y="10" width="42" height="62" rx="4" fill="none" stroke="${B}" stroke-width="3.2"/><rect x="14.5" y="15.5" width="31" height="51" rx="2" fill="none" stroke="${B}" stroke-width="1.2"/>`;
-  }
+  if (n === 5) return ''; // 白は何も描かない
   const color = n === 6 ? G : n === 7 ? R : K;
   return `<text x="30" y="60" font-size="52" fill="${color}" ${SERIF}>${HONOR[n - 1]}</text>`;
 }
