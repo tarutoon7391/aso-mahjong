@@ -1,0 +1,568 @@
+// 卓の描画と操作。ルール判定はしない：サーバーが配った合法手（prompt.actions）の中から選んで送るだけ。
+import { socket } from './socket.js';
+import { tileEl, tilesRow, kindLabel, indexKind } from './tiles.js';
+import { toast, callout } from './effects.js';
+
+const $ = (id) => document.getElementById(id);
+const WIND = ['東', '南', '西', '北'];
+const CALL_NAME = { pon: 'ポン', chi: 'チー', minkan: 'カン', ankan: 'カン', kakan: 'カン' };
+
+let view = null;
+let prompt = null;       // { promptId, actions, limitMs }
+let selected = null;     // 1回目のタップで選んだ牌
+let mode = null;         // null / 'riichi' / { pick: { tileIds, resolve, reject, text } }
+let resultClosedFor = null;
+
+const rel = (seat) => (seat - view.seat + 4) % 4;
+const nameOf = (seat) => view.names?.[seat] || `席${seat}`;
+
+export function update({ view: v, events, prompt: p }) {
+  const promptChanged = (p?.promptId ?? null) !== (prompt?.promptId ?? null);
+  view = v;
+  if (promptChanged) {
+    cancelPick();
+    prompt = p || null;
+    selected = null;
+    mode = null;
+    startTimer(prompt);
+  }
+  render();
+  for (const e of events || []) showEvent(e);
+}
+
+export function clearTable() {
+  view = null;
+  prompt = null;
+  $('overlay').classList.add('hidden');
+  closePicker();
+}
+
+// ---------- 送信 ----------
+
+function send(action) {
+  if (!prompt) return;
+  socket.emit('game:action', { action, promptId: prompt.promptId });
+  prompt = null;
+  selected = null;
+  mode = null;
+  startTimer(null);
+  render();
+}
+
+function startTimer(p) {
+  const bar = $('timer');
+  const fill = $('timer-fill');
+  fill.getAnimations().forEach((a) => a.cancel());
+  if (!p) {
+    bar.classList.remove('run');
+    return;
+  }
+  bar.classList.add('run');
+  fill.animate([{ transform: 'scaleX(1)' }, { transform: 'scaleX(0)' }], { duration: p.remainingMs ?? p.limitMs, fill: 'forwards' });
+}
+
+// ---------- 演出 ----------
+
+function showEvent(e) {
+  switch (e.type) {
+    case 'call': callout(rel(e.seat), CALL_NAME[e.call] || '鳴き'); break;
+    case 'discard': if (e.riichi) callout(rel(e.seat), 'リーチ'); break;
+    case 'ability': {
+      callout(rel(e.seat), e.name, 'ability');
+      const target = e.target !== undefined && e.target !== null ? ` → ${nameOf(e.target)}` : '';
+      toast(`${nameOf(e.seat)} が「${e.name}」を使った${target}${e.detail ? `（${e.detail}）` : ''}`);
+      break;
+    }
+    case 'countered':
+      callout(rel(e.seat), '打ち消し', 'cancel');
+      toast(`${nameOf(e.seat)} が「${e.name}」を打ち消した`);
+      break;
+    case 'notice': toast(e.text, { tiles: e.tiles }); break;
+    case 'info': toast(e.text, { tiles: e.tiles, priv: true, ms: 7000 }); break;
+    case 'roundEnd':
+      if (e.result.type === 'win') for (const w of e.result.wins) callout(rel(w.seat), w.tsumo ? 'ツモ' : 'ロン');
+      break;
+    default: break;
+  }
+}
+
+// ---------- 描画 ----------
+
+function plate(p) {
+  const el = document.createElement('div');
+  el.className = 'plate' + (view.turn === p.seat && (view.phase === 'TURN') ? ' turn' : '');
+  const nm = document.createElement('div');
+  nm.className = 'nm';
+  const wind = document.createElement('span');
+  wind.className = 'wind';
+  wind.textContent = WIND[p.wind];
+  nm.append(wind, document.createTextNode(nameOf(p.seat)));
+  const sc = document.createElement('div');
+  sc.className = 'sc';
+  sc.textContent = p.score.toLocaleString();
+  el.append(nm, sc);
+  const badges = document.createElement('div');
+  const add = (text, cls = '') => {
+    const b = document.createElement('span');
+    b.className = `badge ${cls}`;
+    b.textContent = text;
+    badges.append(b);
+  };
+  if (p.character) add(p.character.name, p.ultimateUsed ? 'off' : 'st');
+  if (p.ki !== undefined) add(`気${p.ki}`, 'ki');
+  if (p.riichi) add('リーチ');
+  for (const s of p.statuses || []) add(s, 'st');
+  if (badges.children.length) el.append(badges);
+  return el;
+}
+
+function meldsEl(melds) {
+  const box = document.createElement('div');
+  box.className = 'melds';
+  for (const m of melds) {
+    const g = document.createElement('div');
+    g.className = 'meld';
+    m.tiles.forEach((t, i) => {
+      const hide = m.type === 'ankan' && (i === 0 || i === 3);
+      g.append(tileEl(t, { small: true, back: hide }));
+    });
+    box.append(g);
+  }
+  return box;
+}
+
+function renderOpponents() {
+  for (const p of view.players) {
+    const r = rel(p.seat);
+    if (r === 0) continue;
+    const box = $(`opp-${r}`);
+    box.innerHTML = '';
+    const backs = document.createElement('div');
+    backs.className = 'backs';
+    const n = p.handCount + (p.hasDrawn ? 1 : 0);
+    for (let i = 0; i < n; i++) backs.append(tileEl(null, { tiny: true, back: true }));
+    box.append(plate(p), backs, meldsEl(p.melds));
+  }
+}
+
+function renderRivers() {
+  for (const p of view.players) {
+    const box = $(`river-${rel(p.seat)}`);
+    box.innerHTML = '';
+    p.river.forEach((r, i) => {
+      const el = tileEl(r.tile, { small: true });
+      if (r.riichi) el.classList.add('riichi');
+      if (r.tsumogiri) el.classList.add('dim');
+      if (view.pending && view.pending.discarder === p.seat && i === p.river.length - 1) el.classList.add('last');
+      box.append(el);
+    });
+  }
+}
+
+function renderInfo() {
+  const box = $('info');
+  box.innerHTML = '';
+  const rd = document.createElement('div');
+  rd.className = 'rd';
+  rd.textContent = `${WIND[view.round.wind - 27]}${view.round.number}局`;
+  const sub = document.createElement('div');
+  sub.textContent = `${view.round.honba}本場 供託${view.round.kyotaku} 残り${view.wallLeft}`;
+  const dora = document.createElement('div');
+  dora.className = 'dora';
+  for (const t of view.doraIndicators) dora.append(tileEl(t, { small: true }));
+  box.append(rd, sub, dora);
+  for (const text of view.effects || []) {
+    const e = document.createElement('div');
+    e.className = 'badge st';
+    e.textContent = text;
+    box.append(e);
+  }
+}
+
+function actionsOf(type) {
+  return prompt ? prompt.actions.filter((a) => a.type === type) : [];
+}
+
+function renderMe() {
+  const me = view.players[view.seat];
+  const bar = $('me-bar');
+  bar.innerHTML = '';
+  bar.append(plate(me));
+  const note = document.createElement('div');
+  note.className = 'muted';
+  const parts = [];
+  if (view.waits?.length) parts.push(`待ち: ${view.waits.map((k) => kindLabel(indexKind(k))).join(' ')}${view.furiten ? '（フリテン）' : ''}`);
+  if (view.peek) parts.push('次のツモ:');
+  note.textContent = parts.join('　');
+  if (view.peek) note.append(tileEl(view.peek, { tiny: true }));
+  bar.append(note);
+
+  // 手牌
+  const hand = $('hand');
+  hand.innerHTML = '';
+  const discards = new Set(actionsOf('discard').map((a) => a.tileId));
+  const riichis = new Set(actionsOf('riichi').map((a) => a.tileId));
+  const picking = mode && mode.pick;
+  const tiles = [...me.hand.map((t) => ({ t, drawn: false })), ...(me.drawn ? [{ t: me.drawn, drawn: true }] : [])];
+  for (const { t, drawn } of tiles) {
+    const el = tileEl(t);
+    if (drawn) el.classList.add('drawn');
+    let clickable = false;
+    if (picking) {
+      clickable = mode.pick.tileIds.includes(t.id);
+      if (clickable) el.classList.add('pick');
+      else el.classList.add('dim');
+    } else if (mode === 'riichi') {
+      clickable = riichis.has(t.id);
+      if (clickable) el.classList.add('pick');
+      else el.classList.add('dim');
+    } else {
+      clickable = discards.has(t.id);
+    }
+    if (clickable) el.classList.add('can');
+    if (selected === t.id) el.classList.add('sel');
+    el.onclick = () => onTile(t, clickable);
+    hand.append(el);
+  }
+  const mm = $('my-melds');
+  mm.innerHTML = '';
+  mm.append(meldsEl(me.melds));
+}
+
+function onTile(t, clickable) {
+  if (!clickable) return;
+  if (mode && mode.pick) {
+    const { resolve } = mode.pick;
+    mode = null;
+    resolve(t.id);
+    render();
+    return;
+  }
+  if (mode === 'riichi') {
+    send({ type: 'riichi', tileId: t.id });
+    return;
+  }
+  // 1回目で選択、同じ牌をもう一度で打牌
+  if (selected === t.id) send({ type: 'discard', tileId: t.id });
+  else {
+    selected = t.id;
+    render();
+  }
+}
+
+function button(text, onclick, cls = '') {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.className = cls;
+  b.onclick = onclick;
+  return b;
+}
+
+function chiLabel(a) {
+  const me = view.players[view.seat];
+  const kinds = a.tileIds.map((id) => me.hand.find((t) => t.id === id)?.kind).filter(Boolean);
+  return `チー ${kinds.map((k) => k[1]).join('')}`;
+}
+
+function renderActions() {
+  const box = $('actions');
+  box.innerHTML = '';
+  const ab = $('abilities');
+  ab.innerHTML = '';
+  // 自分の能力の一覧（パッシブは常に表示）
+  for (const a of view.myAbilities || []) {
+    if (a.kind !== 'passive') continue;
+    const s = document.createElement('span');
+    s.className = 'passive';
+    s.textContent = `◆${a.name}`;
+    s.title = a.desc;
+    ab.append(s);
+  }
+  if (!prompt) return;
+
+  if (mode && mode.pick) {
+    const hint = document.createElement('span');
+    hint.textContent = mode.pick.text;
+    box.append(hint, button('やめる', () => cancelPick(), 'sub'));
+    return;
+  }
+
+  if (actionsOf('tsumo').length) box.append(button('ツモ', () => send({ type: 'tsumo' })));
+  if (actionsOf('ron').length) box.append(button('ロン', () => send({ type: 'ron' })));
+  if (actionsOf('riichi').length) {
+    box.append(button('リーチ', () => {
+      mode = mode === 'riichi' ? null : 'riichi';
+      selected = null;
+      render();
+    }, mode === 'riichi' ? 'on' : ''));
+  }
+  for (const a of actionsOf('pon')) box.append(button('ポン', () => send(a)));
+  for (const a of actionsOf('chi')) box.append(button(chiLabel(a), () => send(a)));
+  for (const a of actionsOf('daiminkan')) box.append(button('カン', () => send(a)));
+  for (const a of actionsOf('ankan')) box.append(button(`暗槓 ${kindLabel(indexKind(a.kind))}`, () => send(a), 'sub'));
+  for (const a of actionsOf('kakan')) box.append(button('加槓', () => send(a), 'sub'));
+  for (const a of actionsOf('counter')) box.append(button(`打ち消し（気${a.cost}）`, () => send({ type: 'counter' })));
+  for (const a of actionsOf('arrange')) box.append(button('並べ替える', () => runArrange(a)));
+  if (actionsOf('pass').length) box.append(button(prompt.passLabel || 'パス', () => send({ type: 'pass' }), 'sub'));
+  if (prompt.text) {
+    const t = document.createElement('span');
+    t.className = 'muted';
+    t.textContent = prompt.text;
+    box.prepend(t);
+  }
+
+  // 能力ボタン
+  for (const a of actionsOf('ability')) {
+    const label = `${a.name}${a.cost ? `（気${a.cost}）` : ''}`;
+    const b = button(label, () => runAbility(a), a.react ? 'react' : (a.ult ? 'ult' : ''));
+    b.title = a.desc || '';
+    ab.append(b);
+  }
+}
+
+// ---------- 能力の入力（対象・牌・種類などを順に聞く） ----------
+
+function cancelPick() {
+  if (mode && mode.pick) {
+    const { reject } = mode.pick;
+    mode = null;
+    reject(new Error('cancel'));
+    render();
+  }
+  closePicker();
+}
+
+let pickerReject = null;
+function closePicker() {
+  $('picker').classList.add('hidden');
+  if (pickerReject) {
+    const r = pickerReject;
+    pickerReject = null;
+    r(new Error('cancel'));
+  }
+}
+
+// 選択ダイアログ。build(body, resolve) で中身を作る。
+function openPicker(title, build) {
+  return new Promise((resolve, reject) => {
+    const body = $('picker-body');
+    body.innerHTML = '';
+    const h = document.createElement('h3');
+    h.textContent = title;
+    body.append(h);
+    pickerReject = reject;
+    const done = (value) => {
+      pickerReject = null;
+      $('picker').classList.add('hidden');
+      resolve(value);
+    };
+    build(body, done);
+    body.append(button('やめる', () => closePicker(), 'sub'));
+    $('picker').classList.remove('hidden');
+  });
+}
+
+function ask(need) {
+  switch (need.kind) {
+    case 'seat':
+      return openPicker(need.text || '相手を選ぶ', (body, done) => {
+        for (const s of need.seats) body.append(button(nameOf(s), () => done(s)));
+      });
+    case 'ownTile':
+      return new Promise((resolve, reject) => {
+        mode = { pick: { tileIds: need.tileIds, resolve, reject, text: need.text || '牌を選んでください' } };
+        render();
+      });
+    case 'tileKind':
+      return openPicker(need.text || '牌の種類を選ぶ', (body, done) => {
+        const grid = document.createElement('div');
+        grid.className = 'grid-btn';
+        const kinds = need.kinds || Array.from({ length: 34 }, (_, i) => i);
+        for (const k of kinds) {
+          const b = button('', () => done(k));
+          b.append(tileEl({ kind: indexKind(k) }, { small: true }));
+          grid.append(b);
+        }
+        body.append(grid);
+      });
+    case 'choice':
+      return openPicker(need.text || '選んでください', (body, done) => {
+        const grid = document.createElement('div');
+        grid.className = need.choices.some((c) => c.tile) ? 'grid-btn' : 'char-list';
+        for (const c of need.choices) {
+          const b = button(c.tile ? '' : c.label, () => done(c.value));
+          if (c.tile) {
+            b.append(tileEl(c.tile, { small: true }));
+            if (c.label) b.title = c.label;
+          }
+          grid.append(b);
+        }
+        body.append(grid);
+      });
+    default:
+      return Promise.reject(new Error(`未対応の入力: ${need.kind}`));
+  }
+}
+
+async function runAbility(action) {
+  const params = {};
+  try {
+    for (const need of action.needs || []) params[need.key] = await ask(need);
+  } catch {
+    return; // やめた
+  }
+  send({ type: 'ability', id: action.id, ...params });
+}
+
+// 山の並べ替え：見えている牌を、引きたい順にタップしていく
+async function runArrange(action) {
+  try {
+    const order = await openPicker('引きたい順に牌を選ぶ（先に選んだ牌を先に引く）', (body, done) => {
+      const chosen = [];
+      const row = document.createElement('div');
+      row.className = 'row-tiles';
+      const picked = document.createElement('div');
+      picked.className = 'row-tiles';
+      for (const t of action.tiles) {
+        const el = tileEl(t);
+        el.style.cursor = 'pointer';
+        el.onclick = () => {
+          if (chosen.includes(t.id)) return;
+          chosen.push(t.id);
+          el.classList.add('dim');
+          picked.append(tileEl(t, { small: true }));
+          if (chosen.length === action.tiles.length) done(chosen);
+        };
+        row.append(el);
+      }
+      body.append(row, picked);
+    });
+    send({ type: 'arrange', order });
+  } catch { /* やめた */ }
+}
+
+// ---------- 結果表示 ----------
+
+function scoreTable(scores, deltas) {
+  const table = document.createElement('table');
+  table.className = 'scores';
+  scores.forEach((s, seat) => {
+    const tr = document.createElement('tr');
+    const d = deltas ? deltas[seat] : 0;
+    tr.innerHTML = '<td></td><td class="num"></td><td class="num"></td>';
+    tr.children[0].textContent = nameOf(seat);
+    tr.children[1].textContent = s.toLocaleString();
+    tr.children[2].textContent = d ? `${d > 0 ? '+' : ''}${d.toLocaleString()}` : '';
+    tr.children[2].className = `num ${d > 0 ? 'plus' : d < 0 ? 'minus' : ''}`;
+    table.append(tr);
+  });
+  return table;
+}
+
+function renderResult() {
+  const ov = $('overlay');
+  const res = view.result;
+  const key = res ? `${view.phase}:${view.round.number}:${view.round.honba}:${res.type}` : null;
+  if (!res || resultClosedFor === key) {
+    ov.classList.add('hidden');
+    if (!res) resultClosedFor = null;
+    return;
+  }
+  const body = $('overlay-body');
+  body.innerHTML = '';
+  const h = document.createElement('h2');
+
+  if (res.type === 'gameEnd') {
+    h.textContent = '対局終了';
+    body.append(h);
+    res.ranking.forEach((r, i) => {
+      const row = document.createElement('div');
+      row.textContent = `${i + 1}位　${nameOf(r.seat)}　${r.score.toLocaleString()}点`;
+      if (i === 0) row.className = 'pts';
+      body.append(row);
+    });
+  } else if (res.type === 'draw') {
+    h.textContent = res.title || '流局';
+    body.append(h);
+    const t = document.createElement('div');
+    t.textContent = res.tenpai ? `テンパイ：${res.tenpai.length ? res.tenpai.map(nameOf).join('、') : 'なし'}` : '';
+    body.append(t);
+  } else {
+    h.textContent = '和了';
+    body.append(h);
+    for (const w of res.wins) {
+      const box = document.createElement('div');
+      box.className = 'win';
+      const who = document.createElement('div');
+      who.textContent = w.tsumo ? `${nameOf(w.seat)} のツモ` : `${nameOf(w.seat)} のロン（${nameOf(w.from)} から）`;
+      const tiles = document.createElement('div');
+      tiles.className = 'tiles';
+      const closed = w.hand.filter((t) => t.id !== w.winTile.id);
+      for (const t of closed) tiles.append(tileEl(t, { small: true }));
+      const gap = document.createElement('span');
+      gap.className = 'gap';
+      tiles.append(gap, tileEl(w.winTile, { small: true }));
+      for (const m of w.melds) {
+        const g = document.createElement('span');
+        g.className = 'gap';
+        tiles.append(g);
+        for (const t of m.tiles) tiles.append(tileEl(t, { small: true }));
+      }
+      const yaku = document.createElement('div');
+      yaku.className = 'yaku';
+      for (const [n, han] of w.yaku) {
+        const y = document.createElement('span');
+        y.textContent = w.yakuman ? n : `${n} ${han}翻`;
+        yaku.append(y);
+      }
+      const pts = document.createElement('div');
+      pts.className = 'pts';
+      const size = w.yakuman ? w.limit : `${w.han}翻${w.fu}符${w.limit ? ` ${w.limit}` : ''}`;
+      pts.textContent = `${size}　${w.points.toLocaleString()}点`;
+      box.append(who, tiles, yaku, pts);
+      for (const n of w.notes || []) {
+        const d = document.createElement('div');
+        d.className = 'muted';
+        d.textContent = n;
+        box.append(d);
+      }
+      body.append(box);
+    }
+    if (res.uraIndicators?.length && res.wins.some((w) => w.yaku.some(([n]) => n.includes('リーチ') || n === '裏ドラ'))) {
+      const u = document.createElement('div');
+      u.className = 'muted';
+      u.textContent = '裏ドラ表示牌';
+      body.append(u, tilesRow(res.uraIndicators, { small: true }));
+    }
+  }
+  for (const n of res.notes || []) {
+    const d = document.createElement('div');
+    d.className = 'muted';
+    d.textContent = n;
+    body.append(d);
+  }
+  if (res.scores) body.append(scoreTable(res.scores, res.deltas));
+  if (res.type === 'gameEnd') {
+    body.append(button('部屋に戻る', () => {
+      resultClosedFor = key;
+      ov.classList.add('hidden');
+      document.dispatchEvent(new CustomEvent('back-to-lobby'));
+    }, 'primary'));
+  } else {
+    body.append(button('閉じる', () => {
+      resultClosedFor = key;
+      ov.classList.add('hidden');
+    }, 'sub'));
+  }
+  ov.classList.remove('hidden');
+}
+
+function render() {
+  if (!view) return;
+  renderOpponents();
+  renderRivers();
+  renderInfo();
+  renderMe();
+  renderActions();
+  renderResult();
+}

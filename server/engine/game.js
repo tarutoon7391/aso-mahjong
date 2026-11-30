@@ -178,6 +178,7 @@ function startRound(state, events) {
     });
   }
   state.turn = state.dealer;
+  state.roundStartScores = state.players.map((p) => p.score);
   events.push({
     type: 'roundStart',
     round: { ...state.round },
@@ -197,7 +198,7 @@ function drawTile(state, seat, events) {
   state.turn = seat;
   state.phase = 'TURN';
   state.turnFlags = { rinshan: false };
-  events.push({ type: 'draw', seat, tile: p.drawn, wallLeft: state.wall.length }); // tile は本人にだけ見せる
+  events.push({ type: 'draw', seat, wallLeft: state.wall.length, secret: { tile: p.drawn } }); // secret は本人にだけ見せる
 }
 
 // ---------- 合法手 ----------
@@ -474,7 +475,7 @@ function finishKan(state, seat, events) {
   state.turnFlags = { rinshan: true };
   p.mustDiscardOnly = false;
   events.push({ type: 'newDora', indicator: state.deadWall.doraIndicators[state.doraRevealed - 1] });
-  events.push({ type: 'draw', seat, tile: p.drawn, wallLeft: state.wall.length, rinshan: true });
+  events.push({ type: 'draw', seat, wallLeft: state.wall.length, rinshan: true, secret: { tile: p.drawn } });
 }
 
 // ---------- 局の終了 ----------
@@ -552,7 +553,8 @@ function exhaustiveDraw(state, events) {
 function finishRound(state, result, nextHonba, events) {
   state.phase = 'ROUND_END';
   state.pending = null;
-  state.result = { ...result, nextHonba, scores: state.players.map((p) => p.score) };
+  const scores = state.players.map((p) => p.score);
+  state.result = { ...result, nextHonba, scores, deltas: scores.map((s, i) => s - state.roundStartScores[i]) };
   events.push({ type: 'roundEnd', result: state.result });
 }
 

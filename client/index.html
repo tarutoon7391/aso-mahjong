@@ -2,16 +2,71 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>能力麻雀（仮）</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <h1>能力麻雀（仮）</h1>
-    <p id="status">サーバーに接続中…</p>
-  </main>
+  <!-- ホーム -->
+  <section id="screen-home" class="screen">
+    <div class="card">
+      <h1>能力麻雀<small>（仮）</small></h1>
+      <p id="conn" class="muted">サーバーに接続中…</p>
+      <label>名前<input id="name" maxlength="12" placeholder="名前を入力" autocomplete="off"></label>
+      <button id="btn-create" class="primary">部屋を作る</button>
+      <div class="join-row">
+        <input id="code" inputmode="numeric" maxlength="6" placeholder="ルームコード" autocomplete="off">
+        <button id="btn-join">参加する</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 待機室 -->
+  <section id="screen-lobby" class="screen hidden">
+    <div class="card">
+      <h2>ルームコード <span id="lobby-code" class="code"></span></h2>
+      <p class="muted">友達にこのコードを伝えてください。空席はCPUが入ります。</p>
+      <ul id="members"></ul>
+      <div id="lobby-extra"></div>
+      <button id="btn-start" class="primary">対局を始める</button>
+      <p id="lobby-wait" class="muted hidden">ホストの開始を待っています…</p>
+      <button id="btn-leave">部屋を出る</button>
+    </div>
+  </section>
+
+  <!-- 卓 -->
+  <section id="screen-table" class="screen hidden">
+    <div id="table">
+      <div class="opp" id="opp-2"></div>
+      <div class="opp side" id="opp-3"></div>
+      <div id="center">
+        <div class="river" id="river-2"></div>
+        <div class="river" id="river-3"></div>
+        <div id="info"></div>
+        <div class="river" id="river-1"></div>
+        <div class="river" id="river-0"></div>
+      </div>
+      <div class="opp side" id="opp-1"></div>
+    </div>
+    <div id="me">
+      <div id="me-bar"></div>
+      <div id="abilities"></div>
+      <div id="actions"></div>
+      <div id="timer"><div id="timer-fill"></div></div>
+      <div id="hand-row">
+        <div id="hand"></div>
+        <div id="my-melds"></div>
+      </div>
+    </div>
+    <div id="callouts"></div>
+  </section>
+
+  <div id="overlay" class="hidden"><div id="overlay-body" class="card"></div></div>
+  <div id="picker" class="hidden"><div id="picker-body" class="card"></div></div>
+  <div id="toasts"></div>
+
   <script src="/socket.io/socket.io.js"></script>
-  <script type="module" src="js/socket.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server } from 'socket.io';
+import { attachNet } from './net.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -18,10 +19,7 @@ app.use(express.static(path.join(__dirname, '..', 'client')));
 // Railway のヘルスチェック用
 app.get('/health', (_req, res) => res.json({ ok: true }));
 
-io.on('connection', (socket) => {
-  // M2 で部屋・対局のイベントをここに繋ぐ
-  socket.emit('hello', { message: '接続OK' });
-});
+attachNet(io);
 
 httpServer.listen(PORT, () => {
   console.log(`能力麻雀サーバー起動: http://localhost:${PORT}`);

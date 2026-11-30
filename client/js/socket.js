@@ -1,8 +1,15 @@
-// サーバーとの接続。M2 で部屋・対局のイベントを足す。
+// サーバーとの接続とセッション。トークンを覚えておくと、再接続で同じ席に戻れる。
 const socket = io();
-const status = document.getElementById('status');
 
-socket.on('hello', ({ message }) => { status.textContent = message; });
-socket.on('disconnect', () => { status.textContent = '切断されました。再接続中…'; });
+function loadToken() {
+  try { return localStorage.getItem('aso-mahjong-token'); } catch { return null; }
+}
+function saveToken(token) {
+  try { localStorage.setItem('aso-mahjong-token', token); } catch { /* 保存できなくても遊べる */ }
+}
+
+let token = loadToken();
+socket.on('connect', () => socket.emit('session', { token }));
+socket.on('session', (s) => { token = s.token; saveToken(token); });
 
 export { socket };
