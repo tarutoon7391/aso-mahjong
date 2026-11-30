@@ -4,10 +4,15 @@ import { randomInt } from 'node:crypto';
 import { createGame, legalActions, applyAction, nextRound } from './engine/game.js';
 import { viewFor, eventsFor } from './engine/view.js';
 import { chooseAction } from './cpu.js';
+import { CHARACTERS, characterOf, describeCharacters } from './engine/abilities/index.js';
 
 export const DEFAULT_DELAYS = {
-  turn: 20000,      // 打牌の持ち時間
+  turn: 30000,      // 手番の持ち時間（能力の入力も含む）
   call: 8000,       // 鳴き・ロンの受付
+  counter: 6000,    // 打ち消しの受付
+  reaction: 8000,   // ロンされたときの能力の受付
+  start: 12000,     // 局開始時の能力の受付
+  arrange: 30000,   // 山の並べ替え
   cpu: 700,         // CPUが考えるふりをする時間
   roundEnd: 9000,   // 局結果を見せる時間
   emptyRoom: 5 * 60 * 1000, // 全員切断した部屋を消すまで
@@ -63,7 +68,8 @@ export class Room {
     } else {
       if (this.status !== 'lobby') throw new Error('対局中の部屋には入れません');
       if (this.humans().length >= 4) throw new Error('満員です');
-      m = { token, name: name || '名無し', connected: true, isCpu: false, seat: null };
+      const characterId = CHARACTERS[this.members.length % CHARACTERS.length].id;
+      m = { token, name: name || '名無し', connected: true, isCpu: false, seat: null, characterId };
       this.members.push(m);
       if (!this.hostToken) this.hostToken = token;
     }
@@ -118,14 +124,26 @@ export class Room {
       status: this.status,
       isHost: m.token === this.hostToken,
       mySeat: m.seat,
+      myCharacterId: m.characterId,
+      characters: describeCharacters(),
       members: this.members.map((x) => ({
         name: x.name, connected: x.connected, isCpu: x.isCpu, seat: x.seat, isHost: x.token === this.hostToken,
+        characterId: x.characterId,
       })),
     };
   }
 
   broadcastLobby() {
     for (const m of this.humans()) if (m.connected) this.send(m.token, 'room:state', this.lobbyFor(m));
+  }
+
+  // キャラ選択（対局中は変えられない）
+  configure(token, { characterId } = {}) {
+    const m = this.member(token);
+    if (!m || this.status === 'playing') return;
+    if (!characterOf(characterId)) throw new Error('そのキャラクターはいません');
+    m.characterId = characterId;
+    this.broadcastLobby();
   }
 
   // ---------- 対局 ----------
@@ -137,7 +155,8 @@ export class Room {
     this.members = this.humans();
     let n = 0;
     while (this.members.length < 4) {
-      this.members.push({ token: `cpu-${n}`, name: CPU_NAMES[n], connected: true, isCpu: true, seat: null });
+      const characterId = CHARACTERS[randomInt(CHARACTERS.length)].id;
+      this.members.push({ token: `cpu-${n}`, name: CPU_NAMES[n], connected: true, isCpu: true, seat: null, characterId });
       n++;
     }
     this.members.forEach((m, i) => { m.seat = i; });
@@ -149,7 +168,7 @@ export class Room {
   }
 
   gameOptions() {
-    return {};
+    return { characters: [0, 1, 2, 3].map((seat) => this.bySeat(seat).characterId) };
   }
 
   bySeat(seat) {
@@ -173,8 +192,18 @@ export class Room {
     });
   }
 
+  // 受付の種類ごとの案内文
   promptExtra() {
-    return {};
+    const pending = this.state.pending;
+    if (!pending) return {};
+    switch (pending.kind) {
+      case 'counter':
+        return { text: `${this.bySeat(pending.ability.seat).name} の「${pending.ability.name}」を打ち消す？`, passLabel: '見送る' };
+      case 'reaction': return { text: 'ロンされた！ 能力を使う？', passLabel: '使わない' };
+      case 'start': return { text: '局開始時の能力を使う？', passLabel: '使わない' };
+      case 'arrange': return { text: '山の上の牌を並べ替える' };
+      default: return {};
+    }
   }
 
   // 再接続した人に今の状態を送り直す（CPUが代打ち中だった問いは本人に戻す）
@@ -246,7 +275,7 @@ export class Room {
 
       const m = this.bySeat(seat);
       const human = !m.isCpu && m.connected;
-      const limit = human ? (st.pending ? this.delays.call : this.delays.turn) : this.delays.cpu;
+      const limit = human ? (st.pending ? (this.delays[st.pending.kind] ?? this.delays.call) : this.delays.turn) : this.delays.cpu;
       const id = ++this.promptSeq;
       const timer = setTimeout(() => this.auto(seat, id), limit);
       this.prompts[seat] = { id, key, timer, human, actions, limit, deadline: Date.now() + limit };

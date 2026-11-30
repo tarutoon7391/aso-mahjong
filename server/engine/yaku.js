@@ -8,6 +8,7 @@
 //   seatWind, roundWind: 自風・場風の種類番号（27〜30）
 //   doraKinds, uraKinds: ドラ・裏ドラの種類番号の配列
 //   redCount: 赤ドラの枚数
+//   wildKinds: 万能牌が化けた種類（ドラから除く） / forceUra: リーチなしでも裏ドラを数える
 // 戻り値: { yaku: [[名前, 翻]], han, fu, yakuman, base } / 役なしは null
 import { toCounts, isHonor, isTerminal, isYaochu } from './tiles.js';
 import { decompose, isChiitoi, isKokushi } from './agari.js';
@@ -57,9 +58,12 @@ function situational(ctx, menzen) {
 function finish(ctx, yaku, fu, allKinds) {
   let han = yaku.reduce((s, [, h]) => s + h, 0);
   if (han === 0) return null;
-  const count = (kinds) => kinds.reduce((s, k) => s + allKinds.filter((x) => x === k).length, 0);
+  // 万能牌が化けた牌はドラに数えない
+  const wild = ctx.wildKinds || [];
+  const count = (kinds) => kinds.reduce((s, k) =>
+    s + allKinds.filter((x) => x === k).length - wild.filter((x) => x === k).length, 0);
   const dora = count(ctx.doraKinds || []);
-  const ura = ctx.riichi || ctx.doubleRiichi ? count(ctx.uraKinds || []) : 0;
+  const ura = ctx.riichi || ctx.doubleRiichi || ctx.forceUra ? count(ctx.uraKinds || []) : 0;
   const red = ctx.redCount || 0;
   const list = yaku.slice();
   if (dora) list.push(['ドラ', dora]);

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room } from '../server/rooms.js';
 
-const FAST = { turn: 50, call: 50, cpu: 0, roundEnd: 0, emptyRoom: 10 };
+const FAST = { turn: 50, call: 50, counter: 30, reaction: 30, start: 30, arrange: 30, cpu: 0, roundEnd: 0, emptyRoom: 10 };
 
 // 人間役：聞かれたら先頭の「無難な」操作を返すボット
 function makeBot(room, token, log) {
@@ -16,7 +16,8 @@ function makeBot(room, token, log) {
     const acts = payload.prompt.actions;
     const action = acts.find((a) => a.type === 'tsumo' || a.type === 'ron')
       || acts.find((a) => a.type === 'pass')
-      || acts.filter((a) => a.type === 'discard').pop();
+      || acts.filter((a) => a.type === 'discard').pop()
+      || acts[0];
     setImmediate(() => room.handleAction(token, { action, promptId: payload.prompt.promptId }));
   };
 }
@@ -67,45 +68,79 @@ test('人間1人＋CPU3人で東風戦が最後まで進む', async () => {
 
 test('古い promptId の操作は捨てられる', async () => {
   const sent = [];
-  const room = new Room('1', { send: (to, event, payload) => sent.push({ to, event, payload }), delays: { ...FAST, turn: 5000, call: 5000, cpu: 5000 }, seed: 3 });
-  room.join('a', 'A'); room.join('b', 'B'); room.join('c', 'C'); room.join('d', 'D');
-  room.start('a');
-  const found = sent.find((s) => s.event === 'game:update' && s.payload.prompt);
-  const prompt = { to: found.to, payload: found.payload.prompt };
-  const before = room.state.log.length;
-  room.handleAction(prompt.to, { action: prompt.payload.actions.find((a) => a.type === 'discard'), promptId: prompt.payload.promptId + 999 });
-  assert.equal(room.state.log.length, before);
-  room.handleAction(prompt.to, { action: prompt.payload.actions.find((a) => a.type === 'discard'), promptId: prompt.payload.promptId });
-  assert.equal(room.state.log.length, before + 1);
-  // 同じ返事をもう一度送っても進まない
-  room.handleAction(prompt.to, { action: prompt.payload.actions.find((a) => a.type === 'discard'), promptId: prompt.payload.promptId });
-  assert.equal(room.state.log.length, before + 1);
-  room.destroy();
+  const slow = Object.fromEntries(Object.keys(FAST).map((k) => [k, 5000]));
+  const room = new Room('1', { send: (to, event, payload) => sent.push({ to, event, payload }), delays: slow, seed: 3 });
+  try {
+    room.join('a', 'A'); room.join('b', 'B'); room.join('c', 'C'); room.join('d', 'D');
+    room.start('a');
+    // 局開始時の受付が開いていれば全員パスで閉じる
+    while (room.state.pending) {
+      for (const m of room.members) {
+        const cur = room.prompts[m.seat];
+        if (cur) room.handleAction(m.token, { action: { type: 'pass' }, promptId: cur.id });
+      }
+    }
+    const seat = room.state.turn;
+    const m = room.bySeat(seat);
+    const prompt = room.prompts[seat];
+    const discard = prompt.actions.find((a) => a.type === 'discard');
+    const before = room.state.log.length;
+    room.handleAction(m.token, { action: discard, promptId: prompt.id + 999 });
+    assert.equal(room.state.log.length, before);
+    room.handleAction(m.token, { action: discard, promptId: prompt.id });
+    assert.equal(room.state.log.length, before + 1);
+    // 同じ返事をもう一度送っても進まない
+    room.handleAction(m.token, { action: discard, promptId: prompt.id });
+    assert.equal(room.state.log.length, before + 1);
+  } finally {
+    room.destroy();
+  }
 });
 
 test('時間切れはツモ切り、切断中はCPUが代わりに打つ', async () => {
   const sent = [];
   const room = new Room('2', { send: (to, event, payload) => sent.push({ to, event, payload }), delays: FAST, seed: 5 });
-  room.join('a', 'A');
-  room.start('a');
-  // 何も返事をしなくても時間切れで進む
-  await new Promise((r) => setTimeout(r, 400));
-  assert.ok(room.state.log.length > 3);
-  // 切断しても進み続け、再接続すると今の状態が届く
-  room.disconnect('a');
-  await new Promise((r) => setTimeout(r, 200));
-  const n = sent.length;
-  room.join('a');
-  assert.ok(sent.slice(n).some((s) => s.event === 'game:update'));
-  room.destroy();
+  try {
+    room.join('a', 'A');
+    room.start('a');
+    // 何も返事をしなくても時間切れで進む
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(room.state.log.length > 3);
+    // 切断しても進み続け、再接続すると今の状態が届く
+    room.disconnect('a');
+    await new Promise((r) => setTimeout(r, 200));
+    const n = sent.length;
+    room.join('a');
+    assert.ok(sent.slice(n).some((s) => s.event === 'game:update'));
+  } finally {
+    room.destroy();
+  }
+});
+
+test('キャラ選択：選んだキャラで対局が始まり、CPUにもキャラが付く', () => {
+  const room = new Room('4', { send: () => {}, delays: FAST, seed: 1 });
+  try {
+    room.join('a', 'A');
+    room.configure('a', { characterId: 'bakuto' });
+    assert.throws(() => room.configure('a', { characterId: 'nobody' }));
+    room.start('a');
+    const seat = room.member('a').seat;
+    assert.equal(room.state.players[seat].characterId, 'bakuto');
+    for (const p of room.state.players) assert.ok(p.characterId);
+  } finally {
+    room.destroy();
+  }
 });
 
 test('ホスト以外は開始できない・対局中は新しく入れない', () => {
   const room = new Room('3', { send: () => {}, delays: FAST });
-  room.join('a', 'A');
-  room.join('b', 'B');
-  assert.throws(() => room.start('b'));
-  room.start('a');
-  assert.throws(() => room.join('z', 'Z'));
-  room.destroy();
+  try {
+    room.join('a', 'A');
+    room.join('b', 'B');
+    assert.throws(() => room.start('b'));
+    room.start('a');
+    assert.throws(() => room.join('z', 'Z'));
+  } finally {
+    room.destroy();
+  }
 });

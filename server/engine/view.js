@@ -2,8 +2,21 @@
 // 他家の手牌は枚数だけ、山は残り枚数だけを渡す。
 import { kindIndex } from './tiles.js';
 import { waitsOf } from './game.js';
+import { runHooks } from './hooks.js';
+import { abilitiesOf, characterOf, describeAbility } from './abilities/index.js';
 
 const pub = (t) => ({ id: t.id, kind: t.kind, red: t.red, wild: !!t.wild, cursed: t.cursedBy !== null && t.cursedBy !== undefined });
+
+// 場にかかっている効果（全員に見える）
+function effectsOf(state) {
+  const e = state.roundEffects;
+  const out = [];
+  if (e.scoreMultiplier !== 1) out.push({ type: 'mult', value: e.scoreMultiplier });
+  if (e.bannedKind !== null) out.push({ type: 'banned', kind: e.bannedKind });
+  for (const pen of e.penalties) out.push({ type: 'allin', seat: pen.seat });
+  if (e.extraTurn !== null) out.push({ type: 'extraTurn', seat: e.extraTurn });
+  return out;
+}
 
 export function viewFor(state, seat) {
   const me = state.players[seat];
@@ -20,6 +33,10 @@ export function viewFor(state, seat) {
       score: p.score,
       wind: (p.seat - state.dealer + 4) % 4,
       riichi: p.riichi,
+      character: p.characterId ? { id: p.characterId, name: characterOf(p.characterId).name } : null,
+      ki: p.characterId ? p.ki : undefined,
+      ultimateUsed: p.ultimateUsed,
+      statuses: p.statuses.map((s) => s.label),
       handCount: p.hand.length,
       hasDrawn: !!p.drawn,
       hand: p.seat === seat ? p.hand.map(pub) : null,
@@ -27,24 +44,28 @@ export function viewFor(state, seat) {
       melds: p.melds.map((m) => ({ type: m.type, from: m.from, tiles: m.tiles.map(pub) })),
       river: p.river.map((r) => ({ tile: pub(r.tile), riichi: r.riichi, tsumogiri: r.tsumogiri })),
     })),
-    pending: state.phase === 'CALL' && state.pending
+    pending: state.pending && state.pending.kind === 'call'
       ? { discarder: state.pending.discarder, tile: pub(state.pending.tile) }
       : null,
+    effects: effectsOf(state),
+    myAbilities: abilitiesOf(me.characterId).map(describeAbility),
+    peek: null,
     result: null,
     waits: [],
     furiten: false,
   };
 
   // 自分の待ちとフリテン（13枚のときだけ）
-  if (!me.drawn && (state.phase === 'TURN' || state.phase === 'CALL') && me.hand.length % 3 === 1) {
+  const playing = state.phase !== 'ROUND_END' && state.phase !== 'GAME_END';
+  if (!me.drawn && playing && me.hand.length % 3 === 1) {
     view.waits = waitsOf(state, seat);
     view.furiten = view.waits.length > 0 &&
       (me.tempFuriten || me.riichiFuriten || view.waits.some((k) => me.discardedKinds.includes(k)));
   }
 
-  if (state.phase === 'ROUND_END' || state.phase === 'GAME_END') {
-    view.result = publicResult(state.result);
-  }
+  if (!playing) view.result = publicResult(state.result);
+  // 能力による見え方の変更（千里眼など）
+  if (playing) runHooks(state, 'modifyView', { seat, view });
   return view;
 }
 

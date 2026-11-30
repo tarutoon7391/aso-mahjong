@@ -15,6 +15,8 @@ let resultClosedFor = null;
 
 const rel = (seat) => (seat - view.seat + 4) % 4;
 const nameOf = (seat) => view.names?.[seat] || `席${seat}`;
+// サーバーの文面にある「席N」を名前に置き換える
+const withNames = (text) => String(text).replace(/席([0-3])/g, (_, n) => nameOf(Number(n)));
 
 export function update({ view: v, events, prompt: p }) {
   const promptChanged = (p?.promptId ?? null) !== (prompt?.promptId ?? null);
@@ -77,8 +79,8 @@ function showEvent(e) {
       callout(rel(e.seat), '打ち消し', 'cancel');
       toast(`${nameOf(e.seat)} が「${e.name}」を打ち消した`);
       break;
-    case 'notice': toast(e.text, { tiles: e.tiles }); break;
-    case 'info': toast(e.text, { tiles: e.tiles, priv: true, ms: 7000 }); break;
+    case 'notice': toast(withNames(e.text), { tiles: e.tiles }); break;
+    case 'info': toast(withNames(e.text), { tiles: e.tiles, priv: true, ms: 8000 }); break;
     case 'roundEnd':
       if (e.result.type === 'win') for (const w of e.result.wins) callout(rel(w.seat), w.tsumo ? 'ツモ' : 'ロン');
       break;
@@ -171,10 +173,13 @@ function renderInfo() {
   dora.className = 'dora';
   for (const t of view.doraIndicators) dora.append(tileEl(t, { small: true }));
   box.append(rd, sub, dora);
-  for (const text of view.effects || []) {
+  for (const ef of view.effects || []) {
     const e = document.createElement('div');
     e.className = 'badge st';
-    e.textContent = text;
+    if (ef.type === 'mult') e.textContent = `点数${ef.value}倍`;
+    else if (ef.type === 'banned') e.textContent = `禁牌：${kindLabel(indexKind(ef.kind))}`;
+    else if (ef.type === 'allin') e.textContent = `オールイン：${nameOf(ef.seat)}`;
+    else if (ef.type === 'extraTurn') e.textContent = `時止め：${nameOf(ef.seat)}`;
     box.append(e);
   }
 }
@@ -390,7 +395,7 @@ function ask(need) {
         const grid = document.createElement('div');
         grid.className = need.choices.some((c) => c.tile) ? 'grid-btn' : 'char-list';
         for (const c of need.choices) {
-          const b = button(c.tile ? '' : c.label, () => done(c.value));
+          const b = button(c.tile ? '' : withNames(c.label), () => done(c.value));
           if (c.tile) {
             b.append(tileEl(c.tile, { small: true }));
             if (c.label) b.title = c.label;
@@ -523,7 +528,7 @@ function renderResult() {
       for (const n of w.notes || []) {
         const d = document.createElement('div');
         d.className = 'muted';
-        d.textContent = n;
+        d.textContent = withNames(n);
         box.append(d);
       }
       body.append(box);
@@ -538,7 +543,7 @@ function renderResult() {
   for (const n of res.notes || []) {
     const d = document.createElement('div');
     d.className = 'muted';
-    d.textContent = n;
+    d.textContent = withNames(n);
     body.append(d);
   }
   if (res.scores) body.append(scoreTable(res.scores, res.deltas));

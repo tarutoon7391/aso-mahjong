@@ -3,6 +3,8 @@
 import { legalActions } from './engine/game.js';
 import { kindIndex, tilesToCounts, isYaochu } from './engine/tiles.js';
 import { shanten, waits } from './engine/shanten.js';
+import { createRng, next, pick } from './engine/rng.js';
+import { ABILITIES } from './engine/abilities/index.js';
 
 function closedTiles(p) {
   return p.drawn ? [...p.hand, p.drawn] : p.hand;
@@ -45,13 +47,76 @@ function ukeireAfter(p, tile, s) {
   return ukeire;
 }
 
+// CPU用の乱数。対局のシードから作るので、同じシードなら同じ打ち方になる。
+const rngs = new WeakMap();
+function cpuRng(state) {
+  let r = rngs.get(state);
+  if (!r) {
+    r = createRng((Number(state.seed) || 1) * 7919 + 13);
+    rngs.set(state, r);
+  }
+  return r;
+}
+
+// 能力の入力を適当に決める。能力側に cpuParams があればそれを使う。
+function abilityParams(state, seat, action, rng) {
+  const def = ABILITIES[action.id];
+  if (def.cpuParams) {
+    const p = def.cpuParams(state, seat);
+    if (!p) return null;
+    return { type: 'ability', id: action.id, ...p };
+  }
+  const params = { type: 'ability', id: action.id };
+  for (const need of action.needs) {
+    let pool;
+    if (need.kind === 'seat') pool = need.seats;
+    else if (need.kind === 'ownTile') pool = need.tileIds;
+    else if (need.kind === 'tileKind') pool = need.kinds || Array.from({ length: 34 }, (_, i) => i);
+    else if (need.kind === 'choice') pool = need.choices.map((c) => c.value);
+    if (!pool || pool.length === 0) return null;
+    params[need.key] = pick(rng, pool);
+  }
+  if (def.validate && !def.validate(state, seat, params)) return null;
+  return params;
+}
+
+// 能力を使うかどうか。使うなら操作を返す。
+function maybeAbility(state, seat, actions, chance) {
+  const rng = cpuRng(state);
+  const abilities = actions.filter((a) => a.type === 'ability');
+  if (abilities.length === 0) return null;
+  const a = pick(rng, abilities);
+  const c = ABILITIES[a.id].cpuChance ?? chance;
+  if (next(rng) >= c) return null;
+  return abilityParams(state, seat, a, rng);
+}
+
 export function chooseAction(state, seat) {
   const actions = legalActions(state, seat);
   if (actions.length === 0) return null;
 
   const win = actions.find((a) => a.type === 'tsumo' || a.type === 'ron');
   if (win) return win;
-  if (state.phase === 'CALL') return actions.find((a) => a.type === 'pass');
+
+  // 受付窓（鳴き・打ち消し・リアクション・局開始時・並べ替え）
+  if (state.pending) {
+    const kind = state.pending.kind;
+    if (kind === 'arrange') return actions[0];
+    if (kind === 'counter' && next(cpuRng(state)) < 0.3) return actions.find((a) => a.type === 'counter');
+    if (kind === 'reaction') {
+      const use = maybeAbility(state, seat, actions, 0.6);
+      if (use) return use;
+    }
+    if (kind === 'start') {
+      const use = maybeAbility(state, seat, actions, 0.15);
+      if (use) return use;
+    }
+    return actions.find((a) => a.type === 'pass');
+  }
+
+  // 手番：ときどき能力を使う
+  const use = maybeAbility(state, seat, actions, 0.22);
+  if (use) return use;
 
   const p = state.players[seat];
   const tiles = closedTiles(p);
