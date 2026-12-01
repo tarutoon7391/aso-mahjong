@@ -84,11 +84,14 @@ export function renderLobby(r) {
       const row = document.createElement('div');
       const k = document.createElement('span');
       k.className = 'k';
-      k.textContent = `${a.kindLabel}${a.cost ? `（気${a.cost}）` : ''} ${a.name}：`;
+      k.textContent = `${a.kindLabel} ${a.name}：`;
       row.append(k, document.createTextNode(a.desc));
       detail.append(row);
     }
-    extra.append(h, list, detail);
+    const rule = document.createElement('div');
+    rule.className = 'muted';
+    rule.textContent = 'パッシブは常に発動。固有技（アクティブ・リアクション・奥義）は1局に合計2回まで選んで使える。奥義は1対局に1回。';
+    extra.append(h, list, detail, rule);
   }
 
   const canStart = room.isHost && room.status !== 'playing';

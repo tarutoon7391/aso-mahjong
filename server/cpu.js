@@ -114,8 +114,8 @@ export function chooseAction(state, seat) {
     return actions.find((a) => a.type === 'pass');
   }
 
-  // 手番：ときどき能力を使う
-  const use = maybeAbility(state, seat, actions, 0.22);
+  // 手番：ときどき固有技を使う（1局2回しかないので控えめに）
+  const use = maybeAbility(state, seat, actions, 0.12);
   if (use) return use;
 
   const p = state.players[seat];

@@ -4,7 +4,7 @@ import { closed, findClosed, replaceInClosed, opponents, handTouchable, resort, 
 const ownIds = (p) => closed(p).map((t) => t.id);
 
 export const suri = {
-  id: 'suri', name: 'スリ', kind: 'passive', cost: 0,
+  id: 'suri', name: 'スリ', kind: 'passive',
   desc: '自分が和了すると、支払った人から追加で1000点ずつ奪う',
   hooks: {
     modifyPayments: (ctx, owner) => {
@@ -17,7 +17,7 @@ export const suri = {
 };
 
 export const kawahiroi = {
-  id: 'kawahiroi', name: '河拾い', kind: 'active', timing: 'TURN', cost: 3,
+  id: 'kawahiroi', name: '河拾い', kind: 'active', timing: 'TURN',
   desc: '誰かの河から好きな1枚を取り、手牌1枚をその河に置く。鳴き扱いにならない',
   available: (state, seat) => !state.players[seat].riichi && state.players.some((p) => p.river.length > 0),
   needs: (state, seat) => [
@@ -42,7 +42,7 @@ export const kawahiroi = {
 };
 
 export const goudatsu = {
-  id: 'goudatsu', name: '強奪', kind: 'active', timing: 'TURN', cost: 4,
+  id: 'goudatsu', name: '強奪', kind: 'active', timing: 'TURN',
   desc: '相手1人の手牌からランダム1枚を奪い、自分が選んだ1枚を渡す',
   available: (state, seat) => !state.players[seat].riichi && opponents(state, seat, handTouchable).length > 0,
   needs: (state, seat) => [
@@ -63,7 +63,7 @@ export const goudatsu = {
 };
 
 export const oodorobou = {
-  id: 'oodorobou', name: '大泥棒', kind: 'ultimate', timing: 'TURN', cost: 0,
+  id: 'oodorobou', name: '大泥棒', kind: 'ultimate', timing: 'TURN',
   desc: '相手1人と手牌を丸ごと交換する。どちらかが副露かリーチをしていると使えない',
   available: (state, seat) => {
     const p = state.players[seat];

@@ -2,20 +2,21 @@
 import { closed, opponents, handTouchable, addStatus, info, randomPick } from './api.js';
 
 export const tatari = {
-  id: 'tatari', name: '祟り', kind: 'passive', cost: 0,
-  desc: '自分を対象に能力を使った相手は気を2失う',
+  id: 'tatari', name: '祟り', kind: 'passive',
+  desc: '自分を対象に固有技を使った相手は、この局の残り回数をさらに1回失う',
   hooks: {
     onTargeted: (ctx, owner) => {
       if (ctx.target !== owner || ctx.user === owner) return;
       const u = ctx.state.players[ctx.user];
-      u.ki = Math.max(0, u.ki - 2);
-      ctx.events.push({ type: 'notice', text: '祟り：能力を使った側が気を2失った' });
+      if (u.usesLeft <= 0) return;
+      u.usesLeft -= 1;
+      ctx.events.push({ type: 'notice', text: `祟り：席${ctx.user} は固有技の残り回数を1失った` });
     },
   },
 };
 
 export const noroihai = {
-  id: 'noroihai', name: '呪い牌', kind: 'active', timing: 'TURN', cost: 3,
+  id: 'noroihai', name: '呪い牌', kind: 'active', timing: 'TURN',
   desc: '相手1人の手牌ランダム1枚を呪う。持っている間は和了れず、切ると2000点を呪術師に払う。どの牌かは相手に見える',
   available: (state, seat) => opponents(state, seat, (q) => handTouchable(q) && q.hand.some((t) => t.cursedBy === null)).length > 0,
   needs: (state, seat) => [
@@ -44,8 +45,8 @@ export const noroihai = {
 };
 
 export const chinmoku = {
-  id: 'chinmoku', name: '沈黙', kind: 'active', timing: 'TURN', cost: 3,
-  desc: '相手1人は1巡の間、能力も打ち消しも使えない',
+  id: 'chinmoku', name: '沈黙', kind: 'active', timing: 'TURN',
+  desc: '相手1人は1巡の間、固有技を使えない',
   available: () => true,
   needs: (state, seat) => [{ key: 'target', kind: 'seat', text: '誰を黙らせる？', seats: opponents(state, seat) }],
   apply: (state, seat, { target }) => {
@@ -54,8 +55,8 @@ export const chinmoku = {
 };
 
 export const daifuuin = {
-  id: 'daifuuin', name: '大封印', kind: 'ultimate', timing: 'TURN', cost: 0,
-  desc: '2巡の間、他の3人は能力も打ち消しも使えない',
+  id: 'daifuuin', name: '大封印', kind: 'ultimate', timing: 'TURN',
+  desc: '2巡の間、他の3人は固有技を使えない',
   available: () => true,
   needs: () => [],
   apply: (state, seat) => {

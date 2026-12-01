@@ -14,7 +14,7 @@ function cpuPairUp(state, seat) {
 }
 
 export const hensei = {
-  id: 'hensei', name: '変成', kind: 'passive', timing: 'START', manual: true, cost: 0,
+  id: 'hensei', name: '変成', kind: 'passive', timing: 'START', manual: true,
   desc: '各局の配牌後に1回、手牌1枚を数字が±1の牌に変えられる（字牌は不可）',
   available: (state, seat) => state.players[seat].hand.some((t) => t.kind[0] !== 'z'),
   needs: (state, seat) => [
@@ -36,7 +36,7 @@ export const hensei = {
 };
 
 export const renkin = {
-  id: 'renkin', name: '錬金', kind: 'active', timing: 'TURN', cost: 5,
+  id: 'renkin', name: '錬金', kind: 'active', timing: 'TURN',
   desc: '手牌1枚を好きな牌に変える',
   available: (state, seat) => !state.players[seat].riichi,
   needs: (state, seat) => [
@@ -57,7 +57,7 @@ export const renkin = {
 };
 
 export const fukusei = {
-  id: 'fukusei', name: '複製', kind: 'active', timing: 'TURN', cost: 3,
+  id: 'fukusei', name: '複製', kind: 'active', timing: 'TURN',
   desc: '手牌1枚を、手牌の別の1枚と同じ牌に変える',
   available: (state, seat) => !state.players[seat].riichi,
   needs: (state, seat) => [
@@ -80,7 +80,7 @@ export const fukusei = {
 };
 
 export const bannou = {
-  id: 'bannou', name: '万能牌', kind: 'ultimate', timing: 'TURN', cost: 0,
+  id: 'bannou', name: '万能牌', kind: 'ultimate', timing: 'TURN',
   desc: '手牌1枚を万能牌（どの牌としても使える）にする',
   available: (state, seat) => {
     const p = state.players[seat];

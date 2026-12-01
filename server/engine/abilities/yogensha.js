@@ -8,7 +8,7 @@ function myNextIndex(state, seat) {
 }
 
 export const senrigan = {
-  id: 'senrigan', name: '千里眼', kind: 'passive', cost: 0,
+  id: 'senrigan', name: '千里眼', kind: 'passive',
   desc: '次の自分のツモ牌が常に見える',
   hooks: {
     modifyView: (ctx, owner) => {
@@ -20,7 +20,7 @@ export const senrigan = {
 };
 
 export const toushi = {
-  id: 'toushi', name: '透視', kind: 'active', timing: 'TURN', cost: 3,
+  id: 'toushi', name: '透視', kind: 'active', timing: 'TURN',
   desc: '相手1人の手牌を全て見る（その瞬間の状態）',
   available: () => true,
   needs: (state, seat) => [{ key: 'target', kind: 'seat', text: '誰の手牌を見る？', seats: opponents(state, seat) }],
@@ -30,8 +30,8 @@ export const toushi = {
 };
 
 export const shoukan = {
-  id: 'shoukan', name: '召喚', kind: 'active', timing: 'TURN', cost: 5,
-  desc: '牌の種類を指定。山にあれば次の自分のツモがその牌になる。無ければ不発で気は戻らない',
+  id: 'shoukan', name: '召喚', kind: 'active', timing: 'TURN',
+  desc: '牌の種類を指定。山にあれば次の自分のツモがその牌になる。無ければ不発（回数は戻らない）',
   available: (state) => state.wall.length >= 4,
   needs: () => [{ key: 'kind', kind: 'tileKind', text: 'どの牌を呼ぶ？' }],
   apply: (state, seat, { kind }, api) => {
@@ -51,7 +51,7 @@ export const shoukan = {
 };
 
 export const unmeikaihen = {
-  id: 'unmeikaihen', name: '運命改変', kind: 'ultimate', timing: 'TURN', cost: 0,
+  id: 'unmeikaihen', name: '運命改変', kind: 'ultimate', timing: 'TURN',
   desc: '山の上10枚を見て、好きな順に並べ替える',
   available: (state) => state.wall.length >= 2,
   needs: () => [],

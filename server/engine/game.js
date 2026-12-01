@@ -8,7 +8,7 @@
 // フェーズ:
 //   START     局開始時の能力の受付（変成・オールイン）
 //   TURN      手番の人の操作待ち（能力使用 → 打牌／ツモ／リーチ／カン）
-//   COUNTER   能力宣言への打ち消しの受付
+//   COUNTER   能力宣言への打ち消しの受付（options.counter が true の卓だけ）
 //   ARRANGE   山の並べ替えの入力待ち
 //   CALL      打牌への鳴き・ロンの受付
 //   REACTION  ロン宣言への、放銃側の能力の受付
@@ -22,13 +22,12 @@ import { waits as calcWaits } from './shanten.js';
 import { evaluateHand } from './yaku.js';
 import { calcPayments, limitName } from './score.js';
 import { expandWild } from './wild.js';
-import { ABILITIES, abilitiesOf, COUNTER_COST, KI_MAX } from './abilities/index.js';
+import { ABILITIES, abilitiesOf, SKILL_USES_PER_ROUND } from './abilities/index.js';
 import { pub } from './abilities/api.js';
 import { runHooks, isSilenced, tickTimed, freshRoundEffects } from './hooks.js';
 
-const DEFAULTS = { startScore: 25000, rounds: 4, characters: [null, null, null, null] };
-const KI_START = 5;
-const KI_CARRY_MAX = 5;
+// counter: 打ち消し（他人の固有技を、自分の固有技1回ぶんを使って無効にする）。いったん無しにしている。
+const DEFAULTS = { startScore: 25000, rounds: 4, characters: [null, null, null, null], counter: false };
 
 export function createGame(seed, options = {}) {
   const rng = createRng(seed);
@@ -51,6 +50,7 @@ export function createGame(seed, options = {}) {
     timed: [],
     reaction: null,
     startQueue: null,
+    nextRoundPenalty: {}, // 次の局で固有技の回数が減る席（席 -> 減る回数）
     players: [0, 1, 2, 3].map((seat) => ({
       seat,
       score: opts.startScore,
@@ -67,7 +67,7 @@ export function createGame(seed, options = {}) {
       riichiFuriten: false,
       mustDiscardOnly: false,
       characterId: opts.characters[seat] || null,
-      ki: 0,
+      usesLeft: 0, // この局に固有技を使える残り回数
       ultimateUsed: false,
       usedThisTurn: false,
       usesThisRound: {},
@@ -193,11 +193,10 @@ function canRon(state, seat, tile, chankan) {
   return evaluate(state, seat, tile, { chankan }) !== null;
 }
 
-const addKi = (p, n) => { p.ki = Math.max(0, Math.min(KI_MAX, p.ki + n)); };
 
 // ---------- 局の開始 ----------
 
-// redeal: 卓返し（同じ局の配り直し）。気・倍率などは引き継ぐ。
+// redeal: 卓返し（同じ局の配り直し）。固有技の残り回数・倍率などは引き継ぐ。
 function startRound(state, events, { redeal = false } = {}) {
   const { wall, deadWall } = buildWall(state.rng);
   state.wall = wall;
@@ -233,12 +232,13 @@ function startRound(state, events, { redeal = false } = {}) {
       usedThisTurn: false,
     });
     if (!redeal) {
-      // 気：局開始時に5。前の局の残りは最大5まで持ち越す。
-      p.ki = state.roundsPlayed === 0 ? KI_START : Math.min(KI_MAX, KI_START + Math.min(p.ki, KI_CARRY_MAX));
+      // 固有技は1局に決まった回数だけ使える（持ち越しなし）
+      p.usesLeft = p.characterId ? Math.max(0, SKILL_USES_PER_ROUND - (state.nextRoundPenalty[p.seat] || 0)) : 0;
       p.usesThisRound = {};
       p.statuses = [];
     }
   }
+  if (!redeal) state.nextRoundPenalty = {};
   state.turn = state.dealer;
   if (!redeal) state.roundStartScores = state.players.map((p) => p.score);
   events.push({
@@ -291,7 +291,6 @@ function drawTile(state, seat, events) {
   const p = state.players[seat];
   onTurnStart(state, seat);
   p.drawn = state.wall.shift();
-  addKi(p, 1);
   state.turn = seat;
   state.phase = 'TURN';
   state.pending = null;
@@ -304,7 +303,7 @@ function drawTile(state, seat, events) {
 function usableCommon(state, seat, a) {
   const p = state.players[seat];
   if (isSilenced(state, seat)) return false;
-  if (p.ki < (a.cost || 0)) return false;
+  if (a.kind !== 'passive' && p.usesLeft <= 0) return false;
   if (a.kind === 'ultimate' && p.ultimateUsed) return false;
   if (a.kind === 'active' && p.usedThisTurn) return false;
   if (a.kind === 'passive' && p.usesThisRound[a.id]) return false; // 手動のパッシブは1局1回
@@ -323,7 +322,6 @@ function abilityActions(state, seat, timing) {
       type: 'ability',
       id: a.id,
       name: a.name,
-      cost: a.cost || 0,
       ult: a.kind === 'ultimate',
       react: timing === 'RON',
       desc: a.desc,
@@ -493,18 +491,18 @@ function useAbilityAction(state, seat, params, events) {
 function declareAbility(state, seat, params, events, resume) {
   const a = ABILITIES[params.id];
   const p = state.players[seat];
-  addKi(p, -(a.cost || 0));
+  if (a.kind !== 'passive') p.usesLeft -= 1;
   if (a.kind === 'active') p.usedThisTurn = true;
   p.usesThisRound[a.id] = (p.usesThisRound[a.id] || 0) + 1;
   events.push({ type: 'ability', seat, id: a.id, name: a.name, target: params.target ?? null });
 
-  // 打ち消しできる人がいれば受付を開く（パッシブは打ち消せない）
+  // 打ち消しが有効な卓では、できる人がいれば受付を開く（パッシブは打ち消せない）
   const options = {};
-  if (a.kind !== 'passive') {
+  if (state.options.counter && a.kind !== 'passive') {
     for (const s of orderFrom(seat)) {
       const q = state.players[s];
-      if (q.characterId && q.ki >= COUNTER_COST && !isSilenced(state, s)) {
-        options[s] = [{ type: 'counter', cost: COUNTER_COST, name: a.name }, { type: 'pass' }];
+      if (q.characterId && q.usesLeft > 0 && !isSilenced(state, s)) {
+        options[s] = [{ type: 'counter', name: a.name }, { type: 'pass' }];
       }
     }
   }
@@ -524,8 +522,8 @@ function resolveCounter(state, events) {
     resolveAbility(state, ability.seat, ability.params, resume, events);
     return;
   }
-  // 打ち消し成立：払った気は戻らない。奥義の使用回数は減らない。
-  addKi(state.players[counterer], -COUNTER_COST);
+  // 打ち消し成立：使った側の回数は戻らない（奥義の「1対局1回」は減らない）。打ち消した側も1回ぶん使う。
+  state.players[counterer].usesLeft -= 1;
   events.push({ type: 'countered', seat: counterer, by: ability.seat, name: ability.name });
   afterAbility(state, resume, events);
 }
@@ -559,10 +557,9 @@ function resolveAbility(state, seat, params, resume, events) {
   a.apply(state, seat, params, api);
   if (a.kind === 'ultimate') p.ultimateUsed = true;
 
-  // 対象になった側は気+1。対象にされたときのフックも呼ぶ。
+  // 対象にされたときのフックを呼ぶ
   const target = params.target;
   if (target !== undefined && target !== null && target !== seat) {
-    addKi(state.players[target], 1);
     runHooks(state, 'onTargeted', { user: seat, target, events });
   }
   if (!flowHandled) afterAbility(state, resume, events);
@@ -882,8 +879,6 @@ function handleWin(state, winners, loser, ronTile, events, chankan = false) {
   });
 
   for (const w of wins) applyPayments(state, w.payments);
-  // 放銃した人は気+3
-  if (loser !== null) addKi(state.players[loser], 3);
   for (const w of wins) {
     runHooks(state, 'onWin', { winner: w.seat, loser, tsumo: w.tsumo, reversed: reaction.reverse, notes: w.notes, events });
   }

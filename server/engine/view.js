@@ -34,7 +34,7 @@ export function viewFor(state, seat) {
       wind: (p.seat - state.dealer + 4) % 4,
       riichi: p.riichi,
       character: p.characterId ? { id: p.characterId, name: characterOf(p.characterId).name } : null,
-      ki: p.characterId ? p.ki : undefined,
+      usesLeft: p.characterId ? p.usesLeft : undefined,
       ultimateUsed: p.ultimateUsed,
       statuses: p.statuses.map((s) => s.label),
       handCount: p.hand.length,

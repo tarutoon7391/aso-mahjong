@@ -162,7 +162,7 @@ function plate(p) {
     badges.append(b);
   };
   if (p.character) add(p.character.name, p.ultimateUsed ? 'off' : 'st');
-  if (p.ki !== undefined) add(`気${p.ki}`, 'ki');
+  if (p.usesLeft !== undefined) add(`技 残り${p.usesLeft}`, p.usesLeft > 0 ? 'ki' : 'off');
   if (p.riichi) add('リーチ');
   for (const st of p.statuses || []) add(st, 'st');
   if (badges.children.length) el.append(badges);
@@ -334,16 +334,16 @@ function renderPanel() {
     if (panel.highlight === a.id) row.classList.add('hl');
     const k = document.createElement('span');
     k.className = 'k';
-    k.textContent = `${a.kindLabel}${a.cost ? `・気${a.cost}` : ''}　${a.name}${a.kind === 'ultimate' && p.ultimateUsed ? '（使用済み）' : ''}`;
+    k.textContent = `${a.kindLabel}　${a.name}${a.kind === 'ultimate' && p.ultimateUsed ? '（使用済み）' : ''}`;
     const d = document.createElement('div');
     d.textContent = a.desc;
     row.append(k, d);
     box.append(row);
   }
-  const common = document.createElement('div');
-  common.className = 'ab';
-  common.innerHTML = '<span class="k">共通・気4　打ち消し</span><div>誰かの能力宣言を無効にする</div>';
-  box.append(common);
+  const rule = document.createElement('div');
+  rule.className = 'ab';
+  rule.textContent = `固有技（アクティブ・リアクション・奥義）は1局に合計2回まで。この局の残り：${p.usesLeft ?? 0}回。奥義は1対局に1回。`;
+  box.append(rule);
   box.classList.remove('hidden');
 }
 
@@ -475,7 +475,7 @@ function renderActions() {
   for (const a of actionsOf('daiminkan')) box.append(button('カン', () => send(a)));
   for (const a of actionsOf('ankan')) box.append(button(`暗槓 ${kindLabel(indexKind(a.kind))}`, () => send(a), 'sub'));
   for (const a of actionsOf('kakan')) box.append(button('加槓', () => send(a), 'sub'));
-  for (const a of actionsOf('counter')) box.append(button(`打ち消し（気${a.cost}）`, () => send({ type: 'counter' })));
+  for (const a of actionsOf('counter')) box.append(button('打ち消し', () => send({ type: 'counter' })));
   for (const a of actionsOf('arrange')) box.append(button('並べ替える', () => runArrange(a)));
   if (actionsOf('pass').length) box.append(button(prompt.passLabel || 'パス', () => send({ type: 'pass' }), 'sub'));
   box.prepend(count);
@@ -495,7 +495,7 @@ function renderActions() {
 
   // 能力ボタン
   for (const a of actionsOf('ability')) {
-    const label = `${a.name}${a.cost ? ` 気${a.cost}` : ''}`;
+    const label = a.name;
     const b = button(label, () => runAbility(a), a.react ? 'react' : (a.ult ? 'ult' : ''));
     b.title = a.desc || '';
     ab.append(b);

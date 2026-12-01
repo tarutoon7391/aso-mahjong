@@ -2,7 +2,7 @@
 import { pub, addTimed, kindName, indexKind } from './api.js';
 
 export const ounotoribun = {
-  id: 'ounotoribun', name: '王の取り分', kind: 'passive', cost: 0,
+  id: 'ounotoribun', name: '王の取り分', kind: 'passive',
   desc: '流局時、ノーテンでもテンパイ扱いになる',
   hooks: {
     modifyTenpai: (ctx, owner) => {
@@ -15,7 +15,7 @@ export const ounotoribun = {
 };
 
 export const dorashitei = {
-  id: 'dorashitei', name: 'ドラ指定', kind: 'active', timing: 'TURN', cost: 4,
+  id: 'dorashitei', name: 'ドラ指定', kind: 'active', timing: 'TURN',
   desc: 'ドラ表示牌1枚を好きな牌に書き換える',
   available: () => true,
   needs: (state) => [
@@ -34,7 +34,7 @@ export const dorashitei = {
 };
 
 export const kinpai = {
-  id: 'kinpai', name: '禁牌', kind: 'active', timing: 'TURN', cost: 3,
+  id: 'kinpai', name: '禁牌', kind: 'active', timing: 'TURN',
   desc: '牌の種類を1つ指定。1巡の間、誰もその牌で和了れず鳴けない（切ることはできる）',
   available: () => true,
   needs: () => [{ key: 'kind', kind: 'tileKind', text: 'どの牌を禁じる？' }],
@@ -56,7 +56,7 @@ export const kinpai = {
 };
 
 export const tokitome = {
-  id: 'tokitome', name: '時止め', kind: 'ultimate', timing: 'TURN', cost: 0,
+  id: 'tokitome', name: '時止め', kind: 'ultimate', timing: 'TURN',
   desc: '自分の打牌に鳴きもロンも受け付けず、続けてもう一度自分の手番を行う',
   available: (state) => state.wall.length > 0,
   needs: () => [],

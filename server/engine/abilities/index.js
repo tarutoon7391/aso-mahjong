@@ -8,9 +8,8 @@ import * as bakuto from './bakuto.js';
 import * as shugosha from './shugosha.js';
 import * as jujutsushi from './jujutsushi.js';
 
-// 全キャラ共通「打ち消し」のコスト
-export const COUNTER_COST = 4;
-export const KI_MAX = 10;
+// 固有技（アクティブ・リアクション・奥義）を1局に使える回数。パッシブは数えない。
+export const SKILL_USES_PER_ROUND = 2;
 
 export const ABILITIES = {};
 for (const mod of [renkinjutsushi, touzoku, bakudanma, shihaisha, yogensha, bakuto, shugosha, jujutsushi]) {
@@ -41,7 +40,7 @@ const KIND_LABEL = { passive: 'パッシブ', active: 'アクティブ', reactio
 
 // 画面に出す用の一覧
 export function describeAbility(a) {
-  return { id: a.id, name: a.name, kind: a.kind, kindLabel: KIND_LABEL[a.kind], cost: a.cost || 0, desc: a.desc };
+  return { id: a.id, name: a.name, kind: a.kind, kindLabel: KIND_LABEL[a.kind], desc: a.desc };
 }
 
 export function describeCharacters() {

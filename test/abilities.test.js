@@ -1,7 +1,7 @@
 // 能力のテスト。毎回「牌の実体が136個で重複も欠けもない」を確認する。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, legalActions, applyAction, allTiles, waitsOf } from '../server/engine/game.js';
+import { createGame, legalActions, applyAction, nextRound, allTiles, waitsOf } from '../server/engine/game.js';
 import { viewFor, eventsFor } from '../server/engine/view.js';
 import { indexKind, kindIndex, sortTiles, parseKinds, doraOf } from '../server/engine/tiles.js';
 import { ABILITIES, CHARACTERS } from '../server/engine/abilities/index.js';
@@ -31,14 +31,13 @@ function passAll(state) {
   }
 }
 
-// 親が myChar、下家から順に others のキャラ。全員の気は10、親の手番から始まる。
-function setup(myChar, others = [null, null, null], { seed = 1, skipStart = true } = {}) {
+// 親が myChar、下家から順に others のキャラ。親の手番から始まる。
+function setup(myChar, others = [null, null, null], { seed = 1, skipStart = true, counter = false } = {}) {
   const dealer = createGame(seed).dealer;
   const characters = [null, null, null, null];
   characters[dealer] = myChar;
   others.forEach((c, i) => { characters[(dealer + i + 1) % 4] = c; });
-  const state = createGame(seed, { characters });
-  for (const p of state.players) p.ki = 10;
+  const state = createGame(seed, { characters, counter });
   if (skipStart) passAll(state);
   const seats = [1, 2, 3].map((i) => (dealer + i) % 4);
   return { state, me: dealer, next: seats[0], across: seats[1], prev: seats[2], seats };
@@ -109,13 +108,13 @@ function ronSituation(state, winner, discarder) {
 
 // ---------- 錬金術師 ----------
 
-test('錬金：手牌1枚が指定した牌に変わり、気を5使う', () => {
+test('錬金：手牌1枚が指定した牌に変わり、固有技の回数を1回使う', () => {
   const { state, me } = setup('renkinjutsushi');
   const p = state.players[me];
   const t = p.hand[0];
   use(state, me, 'renkin', { tileId: t.id, kind: 33 });
   assert.equal(t.kind, 'z7');
-  assert.equal(p.ki, 5);
+  assert.equal(p.usesLeft, 1);
   assert.equal(state.phase, 'TURN');
   assertIntact(state);
 });
@@ -137,7 +136,7 @@ test('複製：手牌1枚が別の1枚と同じ牌になる', () => {
   const [a, b] = [p.hand[0], p.hand[12]];
   use(state, me, 'fukusei', { tileId: a.id, sourceId: b.id });
   assert.equal(a.kind, b.kind);
-  assert.equal(p.ki, 7);
+  assert.equal(p.usesLeft, 1);
   assertIntact(state);
 });
 
@@ -212,7 +211,6 @@ test('強奪：相手の手牌1枚と自分の1枚が入れ替わる', () => {
   assert.ok(q.hand.includes(mine));
   assert.equal(closed(p).filter((t) => before.has(t.id)).length, 1);
   assert.equal(q.hand.length, 13);
-  assert.equal(q.ki, 10, '対象は気+1（上限10）');
   assertIntact(state);
 });
 
@@ -236,13 +234,16 @@ test('大泥棒：手牌を丸ごと交換する', () => {
 
 // ---------- 爆弾魔 ----------
 
-test('誘爆：自分に放銃した相手は気を全て失う', () => {
+test('誘爆：自分に放銃した相手は、次の局に固有技を1回しか使えない', () => {
   const { state, me, next } = setup('bakudanma');
   applyAction(state, me, { type: 'discard', tileId: state.players[me].drawn.id });
   passAll(state);
   ronSituation(state, me, next);
   assert.equal(state.phase, 'ROUND_END');
-  assert.equal(state.players[next].ki, 0);
+  state.players[next].characterId = 'bakuto';
+  nextRound(state);
+  assert.equal(state.players[next].usesLeft, 1);
+  assert.equal(state.players[me].usesLeft, 2);
   assertIntact(state);
 });
 
@@ -385,7 +386,7 @@ test('召喚：指定した牌が次の自分のツモになる', () => {
   assertIntact(state);
 });
 
-test('召喚：山に無ければ不発で、気は戻らない', () => {
+test('召喚：山に無ければ不発で、回数は戻らない', () => {
   const { state, me } = setup('yogensha');
   const k = kindIndex('z7');
   // 中を山から全部どかす
@@ -396,7 +397,7 @@ test('召喚：山に無ければ不発で、気は戻らない', () => {
   if (state.wall.some((t) => t.kind === 'z7')) return; // 入れ替え先も中だった場合は対象外
   const events = use(state, me, 'shoukan', { kind: k });
   assert.ok(events.some((e) => e.type === 'notice' && e.text.includes('不発')));
-  assert.equal(state.players[me].ki, 5);
+  assert.equal(state.players[me].usesLeft, 1);
 });
 
 test('運命改変：山の上10枚を好きな順に並べ替える', () => {
@@ -489,7 +490,6 @@ test('鉄壁：失点が4分の3になる', () => {
   // 断么九・平和 2翻30符 子ロン2000 → 1500
   assert.equal(state.result.deltas[me], -1500);
   assert.equal(state.result.deltas[next], 1500);
-  assert.equal(state.players[me].ki, 10, '放銃で気+3（上限10）');
   assertIntact(state);
 });
 
@@ -527,13 +527,12 @@ test('逆ロン：点数を逆に和了者から受け取る', () => {
 
 // ---------- 呪術師 ----------
 
-test('祟り：自分を対象に能力を使った相手は気を2失う', () => {
+test('祟り：自分を対象に固有技を使った相手は、残り回数をさらに1回失う', () => {
   const { state, me, next } = setup('jujutsushi', ['yogensha', null, null]);
   applyAction(state, me, { type: 'discard', tileId: state.players[me].drawn.id });
   passAll(state);
-  state.players[next].ki = 10;
   use(state, next, 'toushi', { target: me });
-  assert.equal(state.players[next].ki, 10 - 3 - 2);
+  assert.equal(state.players[next].usesLeft, 0);
 });
 
 test('呪い牌：持っている間は和了れず、切ると2000点払う', () => {
@@ -556,7 +555,7 @@ test('呪い牌：持っている間は和了れず、切ると2000点払う', (
   assertIntact(state);
 });
 
-test('沈黙：相手は能力も打ち消しも使えず、1巡で切れる', () => {
+test('沈黙：相手は固有技を使えず、1巡で切れる', () => {
   const { state, me, next } = setup('jujutsushi', ['yogensha', 'bakuto', null]);
   use(state, me, 'chinmoku', { target: next });
   assert.deepEqual(viewFor(state, me).players[next].statuses, ['沈黙']);
@@ -570,8 +569,8 @@ test('沈黙：相手は能力も打ち消しも使えず、1巡で切れる', (
   assert.deepEqual(state.players[next].statuses, []);
 });
 
-test('沈黙中の相手には打ち消しの受付が開かない', () => {
-  const { state, me, next } = setup('jujutsushi', ['yogensha', null, null]);
+test('沈黙中の相手には打ち消しの受付が開かない（打ち消しありの卓）', () => {
+  const { state, me, next } = setup('jujutsushi', ['yogensha', null, null], { counter: true });
   use(state, me, 'chinmoku', { target: next });
   state.players[me].usedThisTurn = false;
   applyAction(state, me, { type: 'ability', id: 'noroihai', target: next });
@@ -594,51 +593,73 @@ test('大封印：他の3人が2巡の間、能力を使えない', () => {
   for (const s of seats) assert.deepEqual(state.players[s].statuses, []);
 });
 
-// ---------- 共通：打ち消し ----------
+// ---------- 共通：回数と打ち消し ----------
 
-test('打ち消し：能力は無効、使った側の気は戻らず、打ち消した側は気4を払う', () => {
-  const { state, me, next } = setup('renkinjutsushi', ['bakuto', null, null]);
+test('固有技は1局に2回まで。使い切ると出なくなり、次の局で戻る', () => {
+  const { state, me } = setup('yogensha');
+  assert.equal(state.players[me].usesLeft, 2);
+  assert.equal(viewFor(state, me).players[me].usesLeft, 2);
+  use(state, me, 'toushi', { target: (me + 1) % 4 });
+  assert.ok(!legalActions(state, me).some((a) => a.type === 'ability' && a.kind !== 'ultimate' && a.id !== 'unmeikaihen'), 'アクティブは1手番に1回まで');
+  state.players[me].usedThisTurn = false;
+  use(state, me, 'toushi', { target: (me + 1) % 4 });
+  assert.equal(state.players[me].usesLeft, 0);
+  state.players[me].usedThisTurn = false;
+  assert.ok(!legalActions(state, me).some((a) => a.type === 'ability'), '使い切ったら奥義も出ない');
+  // 流局させて次の局へ
+  for (const p of state.players) setHand(state, p.seat, GARBAGE);
+  drainWall(state);
+  applyAction(state, me, { type: 'discard', tileId: state.players[me].drawn.id });
+  passAll(state);
+  nextRound(state);
+  assert.equal(state.players[me].usesLeft, 2);
+});
+
+test('奥義は回数を1回使い、1対局に1回だけ', () => {
+  const { state, me } = setup('bakudanma');
+  use(state, me, 'takugaeshi');
+  assert.equal(state.players[me].usesLeft, 1);
+  assert.equal(state.players[me].ultimateUsed, true);
+  assert.ok(!legalActions(state, me).some((a) => a.id === 'takugaeshi'));
+});
+
+test('パッシブ（変成）は回数に数えない', () => {
+  const { state, me } = setup('renkinjutsushi', [null, null, null], { skipStart: false });
+  const t = state.players[me].hand.find((x) => x.kind[0] !== 'z' && Number(x.kind[1]) < 9);
+  applyAction(state, me, { type: 'ability', id: 'hensei', tileId: t.id, delta: 1 });
+  assert.equal(state.players[me].usesLeft, 2);
+});
+
+test('打ち消しは既定で無し：固有技を使っても受付は開かない', () => {
+  const { state, me } = setup('renkinjutsushi', ['bakuto', 'touzoku', 'yogensha']);
+  const t = state.players[me].hand[0];
+  applyAction(state, me, { type: 'ability', id: 'renkin', tileId: t.id, kind: t.kind === 'z7' ? 0 : 33 });
+  assert.equal(state.phase, 'TURN');
+  assert.equal(state.pending, null);
+});
+
+test('打ち消しありの卓：能力は無効、使った側の回数は戻らず、打ち消した側も1回使う', () => {
+  const { state, me, next } = setup('renkinjutsushi', ['bakuto', null, null], { counter: true });
   const p = state.players[me];
   const t = p.hand[0];
   const before = t.kind;
   applyAction(state, me, { type: 'ability', id: 'renkin', tileId: t.id, kind: before === 'z7' ? 0 : 33 });
   assert.equal(state.phase, 'COUNTER');
   assert.deepEqual(legalActions(state, next).map((a) => a.type), ['counter', 'pass']);
-  assert.deepEqual(legalActions(state, me), []);
   applyAction(state, next, { type: 'counter' });
   assert.equal(t.kind, before);
-  assert.equal(p.ki, 5);
-  assert.equal(state.players[next].ki, 6);
+  assert.equal(p.usesLeft, 1);
+  assert.equal(state.players[next].usesLeft, 1);
   assert.equal(state.phase, 'TURN');
 });
 
-test('打ち消された奥義は使用回数が減らない', () => {
-  const { state, me, next } = setup('renkinjutsushi', ['bakuto', null, null]);
+test('打ち消しありの卓：打ち消された奥義は「1対局1回」が減らない', () => {
+  const { state, me, next } = setup('renkinjutsushi', ['bakuto', null, null], { counter: true });
   const p = state.players[me];
   applyAction(state, me, { type: 'ability', id: 'bannou', tileId: p.hand[0].id });
   applyAction(state, next, { type: 'counter' });
   assert.equal(p.ultimateUsed, false);
   assert.equal(p.hand[0].wild, false);
-  assert.ok(legalActions(state, me).some((a) => a.id === 'bannou'));
-});
-
-test('アクティブは1手番に1回まで。気が足りない能力は出ない', () => {
-  const { state, me } = setup('bakuto');
-  use(state, me, 'baipush');
-  assert.ok(!legalActions(state, me).some((a) => a.type === 'ability' && a.id === 'dorabakudan'));
-  const s2 = setup('bakuto');
-  s2.state.players[s2.me].ki = 3;
-  assert.ok(!legalActions(s2.state, s2.me).some((a) => a.type === 'ability'));
-});
-
-test('気：局開始時5、ツモで+1、上限10', () => {
-  const dealer = createGame(2).dealer;
-  const characters = [null, null, null, null];
-  characters[dealer] = 'bakuto';
-  const state = createGame(2, { characters });
-  passAll(state);
-  assert.equal(state.players[dealer].ki, 6); // 5 + 最初のツモ
-  assert.equal(viewFor(state, dealer).players[dealer].ki, 6);
 });
 
 // ---------- 全体 ----------
